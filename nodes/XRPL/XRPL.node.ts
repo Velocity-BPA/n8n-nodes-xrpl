@@ -20,19 +20,19 @@ import {
   NodeApiError,
 } from 'n8n-workflow';
 
-import { Wallet } from 'xrpl';
 import { createHash } from 'crypto';
-import { Wallet, xrpToDrops, isValidClassicAddress } from 'xrpl';
 import { Wallet as XrplNFTokenWallet } from 'xrpl';
-import { Wallet, xrpToDrops, dropsToXrp, convertStringToHex, isValidClassicAddress } from 'xrpl';
 import {
-Wallet,
-decode,
-hashes,
-isValidClassicAddress,
-isValidXAddress,
-multisign,
-xAddressToClassicAddress,
+  Wallet,
+  xrpToDrops,
+  dropsToXrp,
+  convertStringToHex,
+  decode,
+  hashes,
+  isValidClassicAddress,
+  isValidXAddress,
+  multisign,
+  xAddressToClassicAddress,
 } from 'xrpl';
 
 export class XRPL implements INodeType {
