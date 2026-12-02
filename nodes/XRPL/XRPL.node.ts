@@ -9014,7 +9014,7 @@ async function xrplTransactionFinalizeSubmission(
 			openLedgerCost: submitResult?.open_ledger_cost,
 			validatedLedgerIndex: submitResult?.validated_ledger_index,
 		},
-		transaction: submitResult?.tx_json ?? txJson,
+		transaction: { ...txJson, ...(submitResult?.tx_json ?? {}) },
 	};
 	if (txBlob) output.txBlob = txBlob;
 	const fee = output.transaction?.Fee;
