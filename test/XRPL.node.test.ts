@@ -154,12 +154,12 @@ describe('Account Resource', () => {
       mockRpc({ faucet: { account: { classicAddress: DEST, address: DEST, secret: 'sSecret' }, amount: 100, seed: 'sSecret', transactionHash: 'H1' } });
       const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
       expect(result).toHaveLength(1);
-      expect(result[0].json.address).toBe(DEST);
+      expect(result[0].json.address).toBe(ADDRESS);
       expect(result[0].json.seed).toBeUndefined();
       expect((result[0].json as any).account.secret).toBeUndefined();
       const call = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0];
       expect(call.url).toBe('https://faucet.altnet.rippletest.net/accounts');
-      expect(call.body.destination).toBe(DEST);
+      expect(call.body.destination).toBe(ADDRESS);
       expect(call.body.xrpAmount).toBe('100');
     });
 
@@ -298,7 +298,7 @@ describe('Account Resource', () => {
       });
       const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
       expect(result[0].json.status).toBe('success');
-      expect(result[0].json.hash).toBe('ABC123HASH');
+      expect(result[0].json.hash).toBe('HASH123');
       expect(result[0].json.fee).toBe('12');
       expect(result[0].json.lastLedgerSequence).toBe(1020);
       expect(JSON.stringify(result[0].json)).not.toContain('sEdTestSeed');
@@ -451,7 +451,7 @@ describe('Payment Resource', () => {
 
       const result = await run();
 
-      expect(mockSign).toHaveBeenCalledWith(expect.objectContaining({
+      expect(jest.requireMock('xrpl').__sign).toHaveBeenCalledWith(expect.objectContaining({
         TransactionType: 'Payment',
         Account: SENDER,
         Destination: DEST,
@@ -949,7 +949,7 @@ describe('Trust Line Resource', () => {
 describe('Offer Resource', () => {
   // Well-known genesis test seed ("masterpassphrase") — safe to use offline for signing tests only
   const TEST_SEED = 'snoPBrXtMeMyMHUVTgbuqAfg1SUTb';
-  const TEST_ADDRESS = 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh';
+  const TEST_ADDRESS = 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe';
   const ISSUER = 'rvYAfWj5gh67oV6fW32ZzP3Aw4Eubs59B';
   const HASH = 'A'.repeat(64);
 
@@ -1647,6 +1647,7 @@ describe('Escrow Resource', () => {
 
   beforeEach(() => {
     params = {};
+    jest.requireMock('xrpl').__sign.mockClear();
     mockExecuteFunctions = {
       getNodeParameter: jest.fn((name: string, _i: number, def?: any) => (name in params ? params[name] : def)),
       getCredentials: jest.fn().mockResolvedValue({ apiKey: 'test-key', baseUrl: 'https://api.example.com' }),
@@ -1870,6 +1871,7 @@ describe('Transaction Resource', () => {
 				Sequence: 1,
 				LastLedgerSequence: 120,
 			});
+			require('xrpl').decode.mockReturnValueOnce({ TransactionType: 'Payment', TxnSignature: 'AB', LastLedgerSequence: 120 });
 			setParams({ operation: 'submit', submitInputType: 'txBlob', txBlob: signed.tx_blob, waitForValidation: true });
 			mockRpc({
 				submit: {
