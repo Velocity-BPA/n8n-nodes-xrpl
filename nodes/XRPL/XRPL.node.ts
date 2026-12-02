@@ -544,7 +544,7 @@ export class XRPL implements INodeType {
       operation: ['fundTestnet'],
     },
   },
-},,
+},
     ],
   };
 
