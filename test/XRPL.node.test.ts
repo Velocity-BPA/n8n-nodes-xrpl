@@ -6,6 +6,32 @@
 import { IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
 import { XRPL, executeAccountOperations, executeEscrowOperations, executeLedgerOperations, executeNFTokenOperations, executeOfferOperations, executePaymentOperations, executeTransactionOperations, executeTrustLineOperations } from '../nodes/XRPL/XRPL.node';
 
+// Top-level (hoisted) xrpl mock so the real ESM-dependent package is never loaded
+jest.mock('xrpl', () => {
+  const sign = jest.fn((_tx: any) => ({ tx_blob: 'DEADBEEF', hash: 'HASH123' }));
+  const makeWallet = () => ({
+    classicAddress: 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe',
+    address: 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe',
+    publicKey: 'ED0000000000000000000000000000000000000000000000000000000000000000',
+    seed: 'sEdTestSeedValue',
+    sign,
+  });
+  return {
+    __sign: sign,
+    __mockSign: sign,
+    Wallet: { fromSeed: jest.fn(makeWallet), generate: jest.fn(makeWallet) },
+    xrpToDrops: (x: any) => String(Math.round(Number(x) * 1000000)),
+    dropsToXrp: (d: any) => Number(d) / 1000000,
+    convertStringToHex: (s: string) => Buffer.from(s, 'utf8').toString('hex').toUpperCase(),
+    decode: jest.fn(() => ({})),
+    hashes: { hashSignedTx: jest.fn(() => 'HASH123') },
+    isValidClassicAddress: (a: string) => /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(a),
+    isValidXAddress: () => false,
+    multisign: jest.fn(() => ''),
+    xAddressToClassicAddress: jest.fn((a: string) => ({ classicAddress: a })),
+  };
+});
+
 // Mock n8n-workflow
 jest.mock('n8n-workflow', () => ({
   ...jest.requireActual('n8n-workflow'),
