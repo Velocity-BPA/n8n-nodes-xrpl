@@ -1,19 +1,33 @@
-import { ICredentialType, INodeProperties } from 'n8n-workflow';
+/*
+ * Copyright (c) Velocity BPA, LLC
+ * Licensed under the Business Source License 1.1
+ * Commercial use requires a separate commercial license.
+ * See LICENSE file for details.
+ */
+
+import type { ICredentialType, INodeProperties } from 'n8n-workflow';
 
 /**
  * XRPL credentials.
  *
- * Public XRPL JSON-RPC servers require no authentication. Read operations are anonymous.
- * Write operations are signed locally with the wallet seed using xrpl.js.
- * The seed is never sent to the remote server. Only the signed tx_blob is submitted
- * through the "submit" method.
+ * The XRP Ledger public JSON-RPC servers are anonymous. There are no API keys,
+ * OAuth, or bearer tokens. Write operations are authorized cryptographically:
+ * transactions are autofilled, signed locally with xrpl.js (Wallet.fromSeed),
+ * and submitted as a hex tx_blob through the "submit" method.
+ *
+ * The wallet seed is NEVER sent to the server. Admin-only and insecure methods
+ * ("sign", "submit" with secret, wallet_propose, ledger_accept) are not used.
+ *
+ * The credential test (server_info -> result.status === "success") is performed
+ * by the node's credentialTest method "xrplApiTest". It resolves the network URL
+ * and optional provider header the same way the node does at runtime.
  */
 export class XRPLApi implements ICredentialType {
 	name = 'xrplApi';
 
 	displayName = 'XRPL API';
 
-	documentationUrl = 'https://xrpl.org/docs/references/http-websocket-apis';
+	documentationUrl = 'https://xrpl.org/docs/references/http-websocket-apis/public-api-methods';
 
 	properties: INodeProperties[] = [
 		{
@@ -24,105 +38,79 @@ export class XRPLApi implements ICredentialType {
 				{
 					name: 'Mainnet',
 					value: 'mainnet',
-					description: 'XRP Ledger production network',
+					description: 'XRP Ledger production network (real value)',
 				},
 				{
 					name: 'Testnet',
 					value: 'testnet',
-					description: 'XRP Ledger test network (funded by faucet)',
+					description: 'https://s.altnet.rippletest.net:51234/ (faucet available)',
 				},
 				{
 					name: 'Devnet',
 					value: 'devnet',
-					description: 'XRP Ledger development network (pre-release amendments)',
+					description: 'https://s.devnet.rippletest.net:51234/ (faucet available, pre-release amendments)',
 				},
 				{
 					name: 'Custom',
 					value: 'custom',
-					description: 'Self-hosted rippled/Clio or a commercial provider endpoint',
+					description: 'Self-hosted rippled or Clio node, or a commercial provider URL',
 				},
 			],
 			default: 'mainnet',
 			description: 'The XRP Ledger network to connect to',
 		},
 		{
-			displayName: 'RPC URL',
-			name: 'rpcUrl',
-			type: 'string',
-			default: 'https://s1.ripple.com:51234/',
-			placeholder: 'https://s1.ripple.com:51234/',
-			description:
-				'JSON-RPC endpoint for Mainnet. Alternatives: https://s2.ripple.com:51234/ or https://xrplcluster.com/.',
+			displayName: 'Mainnet Server',
+			name: 'mainnetServer',
+			type: 'options',
 			displayOptions: {
 				show: {
 					network: ['mainnet'],
 				},
 			},
-		},
-		{
-			displayName: 'RPC URL',
-			name: 'rpcUrl',
-			type: 'string',
-			default: 'https://s.altnet.rippletest.net:51234/',
-			placeholder: 'https://s.altnet.rippletest.net:51234/',
-			description: 'JSON-RPC endpoint for Testnet',
-			displayOptions: {
-				show: {
-					network: ['testnet'],
+			options: [
+				{
+					name: 'Ripple S1 (General Purpose)',
+					value: 'https://s1.ripple.com:51234/',
 				},
-			},
-		},
-		{
-			displayName: 'RPC URL',
-			name: 'rpcUrl',
-			type: 'string',
-			default: 'https://s.devnet.rippletest.net:51234/',
-			placeholder: 'https://s.devnet.rippletest.net:51234/',
-			description: 'JSON-RPC endpoint for Devnet',
-			displayOptions: {
-				show: {
-					network: ['devnet'],
+				{
+					name: 'Ripple S2 (Full History)',
+					value: 'https://s2.ripple.com:51234/',
 				},
-			},
+				{
+					name: 'XRPL Cluster (Community)',
+					value: 'https://xrplcluster.com/',
+				},
+			],
+			default: 'https://s1.ripple.com:51234/',
+			description: 'Public mainnet JSON-RPC server. Use S2 for deep historical queries.',
 		},
 		{
-			displayName: 'RPC URL',
-			name: 'rpcUrl',
+			displayName: 'Server URL',
+			name: 'serverUrl',
 			type: 'string',
-			default: '',
-			required: true,
-			placeholder: 'https://your-endpoint.quiknode.pro/your-api-key/',
-			description:
-				'Full JSON-RPC endpoint URL. For providers that put the API key in the URL path, include it here.',
 			displayOptions: {
 				show: {
 					network: ['custom'],
 				},
 			},
+			default: 'https://s1.ripple.com:51234/',
+			placeholder: 'https://my-rippled.example.com:51234/',
+			description:
+				'JSON-RPC endpoint (HTTP POST to the root path). May embed a commercial provider key in the path. Admin methods are never used.',
 		},
 		{
-			displayName: 'Faucet URL',
-			name: 'faucetUrl',
-			type: 'string',
-			default: 'https://faucet.altnet.rippletest.net/accounts',
-			description: 'Testnet faucet endpoint used to fund accounts. No authentication is required.',
+			displayName: 'Network ID',
+			name: 'networkId',
+			type: 'number',
 			displayOptions: {
 				show: {
-					network: ['testnet'],
+					network: ['custom'],
 				},
 			},
-		},
-		{
-			displayName: 'Faucet URL',
-			name: 'faucetUrl',
-			type: 'string',
-			default: 'https://faucet.devnet.rippletest.net/accounts',
-			description: 'Devnet faucet endpoint used to fund accounts. No authentication is required.',
-			displayOptions: {
-				show: {
-					network: ['devnet'],
-				},
-			},
+			default: 0,
+			description:
+				'Network ID of the custom network. NetworkID is only added to transactions when the ID is greater than 1024. Leave 0 for mainnet-compatible nodes.',
 		},
 		{
 			displayName: 'Wallet Seed',
@@ -132,27 +120,47 @@ export class XRPLApi implements ICredentialType {
 				password: true,
 			},
 			default: '',
-			placeholder: 'sEdT...',
+			placeholder: 's...',
 			description:
-				'Optional. Family seed ("s..."), mnemonic, or private key, used to sign transactions locally. Required only for write operations such as Payment, TrustSet, OfferCreate, and AccountDelete. The seed never leaves n8n.',
+				'Optional family seed ("s...") used to derive the keypair for local signing. Required only for write operations. The seed is never sent to the server.',
 		},
 		{
-			displayName: 'Account Address',
-			name: 'accountAddress',
+			displayName: 'Key Algorithm',
+			name: 'algorithm',
+			type: 'options',
+			options: [
+				{
+					name: 'Ed25519',
+					value: 'ed25519',
+					description: 'Default for new wallets',
+				},
+				{
+					name: 'Secp256k1',
+					value: 'secp256k1',
+					description: 'Typical for seeds created by older tools',
+				},
+			],
+			default: 'ed25519',
+			description:
+				'Signing algorithm used to derive the keypair from the seed. Choosing the wrong algorithm derives a different address.',
+		},
+		{
+			displayName: 'Provider Header Name',
+			name: 'providerHeaderName',
 			type: 'string',
 			default: '',
-			placeholder: 'rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH',
-			description:
-				'Optional classic address ("r..."). Set it when the seed is a regular key or a multi-sign signer for a different account. If left empty, the address is derived from the wallet seed.',
+			placeholder: 'x-api-key',
+			description: 'Optional header name for commercial endpoints that require a header-based key',
 		},
 		{
-			displayName: 'Custom Headers',
-			name: 'customHeaders',
-			type: 'json',
-			default: '{}',
-			placeholder: '{ "x-api-key": "your-key" }',
-			description:
-				'Optional JSON object of extra HTTP headers to send with every RPC request. Use this for commercial providers that authenticate through headers.',
+			displayName: 'Provider Header Value',
+			name: 'providerHeaderValue',
+			type: 'string',
+			typeOptions: {
+				password: true,
+			},
+			default: '',
+			description: 'Optional header value (key) for commercial endpoints',
 		},
 	];
 }
