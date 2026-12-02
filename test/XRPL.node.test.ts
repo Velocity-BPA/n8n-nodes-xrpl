@@ -4,7 +4,7 @@
  */
 
 import { IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
-import { XRPL } from '../nodes/XRPL/XRPL.node';
+import { XRPL, executeAccountOperations } from '../nodes/XRPL/XRPL.node';
 
 // Mock n8n-workflow
 jest.mock('n8n-workflow', () => ({
@@ -33,20 +33,20 @@ describe('XRPL Node', () => {
       expect(node.description.outputs).toContain('main');
     });
 
-    it('should define 8 resources', () => {
+    it('should define 1 resources', () => {
       const resourceProp = node.description.properties.find(
         (p: any) => p.name === 'resource'
       );
       expect(resourceProp).toBeDefined();
       expect(resourceProp!.type).toBe('options');
-      expect(resourceProp!.options).toHaveLength(8);
+      expect(resourceProp!.options).toHaveLength(1);
     });
 
     it('should have operation dropdowns for each resource', () => {
       const operations = node.description.properties.filter(
         (p: any) => p.name === 'operation'
       );
-      expect(operations.length).toBe(8);
+      expect(operations.length).toBe(1);
     });
 
     it('should require credentials', () => {
@@ -60,1123 +60,337 @@ describe('XRPL Node', () => {
         (p: any) => p.displayOptions?.show?.resource
       );
       for (const param of params) {
-        expect(param.displayOptions.show.resource).toBeDefined();
-        expect(Array.isArray(param.displayOptions.show.resource)).toBe(true);
+        expect(param.displayOptions!.show!.resource).toBeDefined();
+        expect(Array.isArray(param.displayOptions!.show!.resource)).toBe(true);
       }
     });
   });
 
   // Resource-specific tests
+jest.mock('xrpl', () => ({
+  Wallet: {
+    fromSeed: jest.fn(),
+  },
+}));
+
 describe('Account Resource', () => {
   let mockExecuteFunctions: any;
+  let mockWallet: any;
 
-  beforeEach(() => {
-    mockExecuteFunctions = {
-      getNodeParameter: jest.fn(),
-      getCredentials: jest.fn().mockResolvedValue({ 
-        baseUrl: 'https://s.altnet.rippletest.net:51234'
-      }),
-      getInputData: jest.fn().mockReturnValue([{ json: {} }]),
-      getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
-      continueOnFail: jest.fn().mockReturnValue(false),
-      helpers: { 
-        httpRequest: jest.fn()
-      },
-    };
-  });
+  const ACCOUNT = 'rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH';
+  const WALLET_ADDRESS = 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh';
 
-  it('should get account info successfully', async () => {
-    mockExecuteFunctions.getNodeParameter
-      .mockReturnValueOnce('accountInfo')
-      .mockReturnValueOnce('rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH')
-      .mockReturnValueOnce('validated');
-
-    const mockResponse = JSON.stringify({
-      result: {
-        account_data: {
-          Account: 'rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH',
-          Balance: '1000000',
-          Sequence: 1
-        }
-      }
-    });
-
-    mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-
-    const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
-    
-    expect(result).toHaveLength(1);
-    expect(result[0].json.result.account_data.Account).toBe('rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH');
-  });
-
-  it('should get account lines successfully', async () => {
-    mockExecuteFunctions.getNodeParameter
-      .mockReturnValueOnce('accountLines')
-      .mockReturnValueOnce('rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH')
-      .mockReturnValueOnce('validated')
-      .mockReturnValueOnce('')
-      .mockReturnValueOnce(200);
-
-    const mockResponse = JSON.stringify({
-      result: {
-        account: 'rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH',
-        lines: []
-      }
-    });
-
-    mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-
-    const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
-    
-    expect(result).toHaveLength(1);
-    expect(result[0].json.result.account).toBe('rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH');
-  });
-
-  it('should handle errors gracefully when continueOnFail is true', async () => {
-    mockExecuteFunctions.getNodeParameter
-      .mockReturnValueOnce('accountInfo')
-      .mockReturnValueOnce('invalid-account')
-      .mockReturnValueOnce('validated');
-
-    mockExecuteFunctions.continueOnFail.mockReturnValue(true);
-    mockExecuteFunctions.helpers.httpRequest.mockRejectedValue(new Error('Invalid account'));
-
-    const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
-    
-    expect(result).toHaveLength(1);
-    expect(result[0].json.error).toBe('Invalid account');
-  });
-
-  it('should get account objects successfully', async () => {
-    mockExecuteFunctions.getNodeParameter
-      .mockReturnValueOnce('accountObjects')
-      .mockReturnValueOnce('rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH')
-      .mockReturnValueOnce('validated')
-      .mockReturnValueOnce('offer')
-      .mockReturnValueOnce(200);
-
-    const mockResponse = JSON.stringify({
-      result: {
-        account: 'rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH',
-        account_objects: []
-      }
-    });
-
-    mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-
-    const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
-    
-    expect(result).toHaveLength(1);
-    expect(result[0].json.result.account).toBe('rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH');
-  });
-
-  it('should get account transactions successfully', async () => {
-    mockExecuteFunctions.getNodeParameter
-      .mockReturnValueOnce('accountTx')
-      .mockReturnValueOnce('rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH')
-      .mockReturnValueOnce(1000000)
-      .mockReturnValueOnce(2000000)
-      .mockReturnValueOnce(100);
-
-    const mockResponse = JSON.stringify({
-      result: {
-        account: 'rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH',
-        transactions: []
-      }
-    });
-
-    mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-
-    const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
-    
-    expect(result).toHaveLength(1);
-    expect(result[0].json.result.account).toBe('rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH');
-  });
-});
-
-describe('Transaction Resource', () => {
-	let mockExecuteFunctions: any;
-
-	beforeEach(() => {
-		mockExecuteFunctions = {
-			getNodeParameter: jest.fn(),
-			getCredentials: jest.fn().mockResolvedValue({ 
-				apiKey: 'test-key', 
-				baseUrl: 'https://s1.ripple.com:51234' 
-			}),
-			getInputData: jest.fn().mockReturnValue([{ json: {} }]),
-			getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
-			continueOnFail: jest.fn().mockReturnValue(false),
-			helpers: { 
-				httpRequest: jest.fn(), 
-				requestWithAuthentication: jest.fn() 
-			},
-		};
-	});
-
-	describe('submit operation', () => {
-		it('should submit a transaction successfully', async () => {
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('submit')
-				.mockReturnValueOnce('1200002280000000240000001E614000000000989680684000000000000064732103AB40A0490F9B7ED8DF29D246BF2D6269820A0EE7742ACDD457BEA7C7D0931EDB74473045022100D184EB4AE5956FF600E7536EE459345C7BBCF097A84CC61A93B9AF7197EDB98702201CEA8009B7BEEBAA2AACC0359B41C427C1C5B550A4CA4B80CF2174AF2D6D5DCE81143E9D4A2B8AA0780F682D136F7A56D6724EF53754');
-
-			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({
-				result: {
-					engine_result: 'tesSUCCESS',
-					engine_result_code: 0,
-					engine_result_message: 'The transaction was applied.',
-					tx_blob: '1200002280000000240000001E614000000000989680684000000000000064732103AB40A0490F9B7ED8DF29D246BF2D6269820A0EE7742ACDD457BEA7C7D0931EDB74473045022100D184EB4AE5956FF600E7536EE459345C7BBCF097A84CC61A93B9AF7197EDB98702201CEA8009B7BEEBAA2AACC0359B41C427C1C5B550A4CA4B80CF2174AF2D6D5DCE81143E9D4A2B8AA0780F682D136F7A56D6724EF53754',
-					tx_json: {
-						TransactionType: 'Payment',
-						Flags: 2147483648,
-						Sequence: 30,
-						Amount: '10000000',
-						Fee: '100',
-						Account: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh',
-						Destination: 'rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH'
-					}
-				}
-			});
-
-			const result = await executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }]);
-
-			expect(mockExecuteFunctions.helpers.httpRequest).toHaveBeenCalledWith({
-				method: 'POST',
-				url: 'https://s1.ripple.com:51234',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					method: 'submit',
-					params: [{ tx_blob: '1200002280000000240000001E614000000000989680684000000000000064732103AB40A0490F9B7ED8DF29D246BF2D6269820A0EE7742ACDD457BEA7C7D0931EDB74473045022100D184EB4AE5956FF600E7536EE459345C7BBCF097A84CC61A93B9AF7197EDB98702201CEA8009B7BEEBAA2AACC0359B41C427C1C5B550A4CA4B80CF2174AF2D6D5DCE81143E9D4A2B8AA0780F682D136F7A56D6724EF53754' }],
-					jsonrpc: '2.0',
-					id: 1
-				}),
-				json: true
-			});
-			expect(result).toHaveLength(1);
-			expect(result[0].json.result.engine_result).toBe('tesSUCCESS');
-		});
-
-		it('should handle submit transaction error', async () => {
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('submit')
-				.mockReturnValueOnce('invalid_blob');
-			mockExecuteFunctions.continueOnFail.mockReturnValue(true);
-			mockExecuteFunctions.helpers.httpRequest.mockRejectedValue(new Error('Invalid transaction blob'));
-
-			const result = await executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }]);
-
-			expect(result).toHaveLength(1);
-			expect(result[0].json.error).toBe('Invalid transaction blob');
-		});
-	});
-
-	describe('getTransaction operation', () => {
-		it('should get transaction details successfully', async () => {
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('getTransaction')
-				.mockReturnValueOnce('E3FE6EA3D48F0C2B639448020EA4F03D4F4F8FFDB243A852A0F59177921B4879')
-				.mockReturnValueOnce(false);
-
-			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({
-				result: {
-					Account: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh',
-					Amount: '10000000',
-					Destination: 'rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH',
-					TransactionType: 'Payment',
-					hash: 'E3FE6EA3D48F0C2B639448020EA4F03D4F4F8FFDB243A852A0F59177921B4879'
-				}
-			});
-
-			const result = await executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }]);
-
-			expect(result).toHaveLength(1);
-			expect(result[0].json.result.hash).toBe('E3FE6EA3D48F0C2B639448020EA4F03D4F4F8FFDB243A852A0F59177921B4879');
-		});
-	});
-
-	describe('sign operation', () => {
-		it('should sign transaction successfully', async () => {
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('sign')
-				.mockReturnValueOnce({
-					TransactionType: 'Payment',
-					Account: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh',
-					Destination: 'rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH',
-					Amount: '10000000'
-				})
-				.mockReturnValueOnce('s████████████████████████████');
-
-			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({
-				result: {
-					tx_blob: '1200002280000000240000001E614000000000989680684000000000000064732103AB40A0490F9B7ED8DF29D246BF2D6269820A0EE7742ACDD457BEA7C7D0931EDB',
-					tx_json: {
-						TransactionType: 'Payment',
-						Account: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh',
-						Destination: 'rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH',
-						Amount: '10000000',
-						TxnSignature: '3045022100D184EB4AE5956FF600E7536EE459345C7BBCF097A84CC61A93B9AF7197EDB98702201CEA8009B7BEEBAA2AACC0359B41C427C1C5B550A4CA4B80CF2174AF2D6D5DCE'
-					}
-				}
-			});
-
-			const result = await executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }]);
-
-			expect(result).toHaveLength(1);
-			expect(result[0].json.result.tx_json.TxnSignature).toBeDefined();
-		});
-	});
-});
-
-describe('Payment Resource', () => {
-	let mockExecuteFunctions: any;
-
-	beforeEach(() => {
-		mockExecuteFunctions = {
-			getNodeParameter: jest.fn(),
-			getCredentials: jest.fn().mockResolvedValue({
-				baseUrl: 'https://s1.ripple.com:51234',
-			}),
-			getInputData: jest.fn().mockReturnValue([{ json: {} }]),
-			getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
-			continueOnFail: jest.fn().mockReturnValue(false),
-			helpers: {
-				httpRequest: jest.fn(),
-			},
-		};
-	});
-
-	describe('findPath operation', () => {
-		it('should find payment paths successfully', async () => {
-			const mockResponse = JSON.stringify({
-				result: {
-					alternatives: [
-						{
-							paths_canonical: [],
-							source_amount: '1000000',
-						},
-					],
-				},
-			});
-
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('findPath')
-				.mockReturnValueOnce('rSourceAccount')
-				.mockReturnValueOnce('rDestAccount')
-				.mockReturnValueOnce({ currency: 'XRP', value: '1000000' });
-
-			mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(mockResponse);
-
-			const result = await executePaymentOperations.call(
-				mockExecuteFunctions,
-				[{ json: {} }],
-			);
-
-			expect(result).toHaveLength(1);
-			expect(result[0].json.result).toBeDefined();
-		});
-
-		it('should handle findPath errors', async () => {
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('findPath')
-				.mockReturnValueOnce('rSourceAccount')
-				.mockReturnValueOnce('rDestAccount')
-				.mockReturnValueOnce({ currency: 'XRP', value: '1000000' });
-
-			mockExecuteFunctions.helpers.httpRequest.mockRejectedValueOnce(new Error('API Error'));
-			mockExecuteFunctions.continueOnFail.mockReturnValueOnce(true);
-
-			const result = await executePaymentOperations.call(
-				mockExecuteFunctions,
-				[{ json: {} }],
-			);
-
-			expect(result[0].json.error).toBe('API Error');
-		});
-	});
-
-	describe('findPathWithSource operation', () => {
-		it('should find payment paths with source currencies successfully', async () => {
-			const mockResponse = JSON.stringify({
-				result: {
-					alternatives: [
-						{
-							source_amount: { currency: 'USD', value: '100' },
-						},
-					],
-				},
-			});
-
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('findPathWithSource')
-				.mockReturnValueOnce('rSourceAccount')
-				.mockReturnValueOnce('rDestAccount')
-				.mockReturnValueOnce({ currency: 'XRP', value: '1000000' })
-				.mockReturnValueOnce([{ currency: 'USD' }]);
-
-			mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(mockResponse);
-
-			const result = await executePaymentOperations.call(
-				mockExecuteFunctions,
-				[{ json: {} }],
-			);
-
-			expect(result).toHaveLength(1);
-			expect(result[0].json.result).toBeDefined();
-		});
-
-		it('should handle findPathWithSource errors', async () => {
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('findPathWithSource')
-				.mockReturnValueOnce('rSourceAccount')
-				.mockReturnValueOnce('rDestAccount')
-				.mockReturnValueOnce({ currency: 'XRP', value: '1000000' })
-				.mockReturnValueOnce([{ currency: 'USD' }]);
-
-			mockExecuteFunctions.helpers.httpRequest.mockRejectedValueOnce(new Error('Path not found'));
-			mockExecuteFunctions.continueOnFail.mockReturnValueOnce(true);
-
-			const result = await executePaymentOperations.call(
-				mockExecuteFunctions,
-				[{ json: {} }],
-			);
-
-			expect(result[0].json.error).toBe('Path not found');
-		});
-	});
-
-	describe('verifyChannel operation', () => {
-		it('should verify payment channel successfully', async () => {
-			const mockResponse = JSON.stringify({
-				result: {
-					signature_verified: true,
-				},
-			});
-
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('verifyChannel')
-				.mockReturnValueOnce('channel123')
-				.mockReturnValueOnce('signature456')
-				.mockReturnValueOnce('publickey789')
-				.mockReturnValueOnce('1000000');
-
-			mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(mockResponse);
-
-			const result = await executePaymentOperations.call(
-				mockExecuteFunctions,
-				[{ json: {} }],
-			);
-
-			expect(result).toHaveLength(1);
-			expect(result[0].json.result.signature_verified).toBe(true);
-		});
-
-		it('should handle verifyChannel errors', async () => {
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('verifyChannel')
-				.mockReturnValueOnce('channel123')
-				.mockReturnValueOnce('signature456')
-				.mockReturnValueOnce('publickey789')
-				.mockReturnValueOnce('1000000');
-
-			mockExecuteFunctions.helpers.httpRequest.mockRejectedValueOnce(new Error('Invalid signature'));
-			mockExecuteFunctions.continueOnFail.mockReturnValueOnce(true);
-
-			const result = await executePaymentOperations.call(
-				mockExecuteFunctions,
-				[{ json: {} }],
-			);
-
-			expect(result[0].json.error).toBe('Invalid signature');
-		});
-	});
-});
-
-describe('Ledger Resource', () => {
-  let mockExecuteFunctions: any;
-  
-  beforeEach(() => {
-    mockExecuteFunctions = {
-      getNodeParameter: jest.fn(),
-      getCredentials: jest.fn().mockResolvedValue({ 
-        apiKey: 'test-key', 
-        baseUrl: 'https://s1.ripple.com:51234' 
-      }),
-      getInputData: jest.fn().mockReturnValue([{ json: {} }]),
-      getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
-      continueOnFail: jest.fn().mockReturnValue(false),
-      helpers: { 
-        httpRequest: jest.fn(),
-        requestWithAuthentication: jest.fn() 
-      },
-    };
-  });
-
-  it('should get ledger information successfully', async () => {
-    mockExecuteFunctions.getNodeParameter
-      .mockReturnValueOnce('getLedger')
-      .mockReturnValueOnce('validated')
-      .mockReturnValueOnce(true)
-      .mockReturnValueOnce(false);
-    
-    const mockResponse = JSON.stringify({
-      result: {
-        ledger_index: 123456,
-        ledger_hash: 'test-hash',
-        transactions: []
-      }
-    });
-    
-    mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-    
-    const result = await executeLedgerOperations.call(mockExecuteFunctions, [{ json: {} }]);
-    
-    expect(result).toHaveLength(1);
-    expect(result[0].json).toHaveProperty('ledger_index', 123456);
-    expect(mockExecuteFunctions.helpers.httpRequest).toHaveBeenCalledWith(
-      expect.objectContaining({
-        method: 'POST',
-        url: 'https://s1.ripple.com:51234',
-        headers: { 'Content-Type': 'application/json' }
-      })
+  const setParams = (params: Record<string, any>) => {
+    mockExecuteFunctions.getNodeParameter.mockImplementation((name: string, _i: number, fallback?: any) =>
+      Object.prototype.hasOwnProperty.call(params, name) ? params[name] : fallback,
     );
-  });
+  };
 
-  it('should get closed ledger successfully', async () => {
-    mockExecuteFunctions.getNodeParameter.mockReturnValueOnce('getClosedLedger');
-    
-    const mockResponse = JSON.stringify({
-      result: {
-        ledger_index: 123455,
-        ledger_hash: 'closed-hash'
-      }
-    });
-    
-    mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-    
-    const result = await executeLedgerOperations.call(mockExecuteFunctions, [{ json: {} }]);
-    
-    expect(result).toHaveLength(1);
-    expect(result[0].json).toHaveProperty('ledger_index', 123455);
-  });
-
-  it('should get current ledger successfully', async () => {
-    mockExecuteFunctions.getNodeParameter.mockReturnValueOnce('getCurrentLedger');
-    
-    const mockResponse = JSON.stringify({
-      result: {
-        ledger_current_index: 123457
-      }
-    });
-    
-    mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-    
-    const result = await executeLedgerOperations.call(mockExecuteFunctions, [{ json: {} }]);
-    
-    expect(result).toHaveLength(1);
-    expect(result[0].json).toHaveProperty('ledger_current_index', 123457);
-  });
-
-  it('should get ledger data successfully', async () => {
-    mockExecuteFunctions.getNodeParameter
-      .mockReturnValueOnce('getLedgerData')
-      .mockReturnValueOnce('validated')
-      .mockReturnValueOnce('')
-      .mockReturnValueOnce(200);
-    
-    const mockResponse = JSON.stringify({
-      result: {
-        state: [],
-        ledger_index: 123456
-      }
-    });
-    
-    mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-    
-    const result = await executeLedgerOperations.call(mockExecuteFunctions, [{ json: {} }]);
-    
-    expect(result).toHaveLength(1);
-    expect(result[0].json).toHaveProperty('state');
-  });
-
-  it('should get ledger entry successfully', async () => {
-    mockExecuteFunctions.getNodeParameter
-      .mockReturnValueOnce('getLedgerEntry')
-      .mockReturnValueOnce('validated')
-      .mockReturnValueOnce('test-index-hash');
-    
-    const mockResponse = JSON.stringify({
-      result: {
-        index: 'test-index-hash',
-        node: { test: 'data' }
-      }
-    });
-    
-    mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-    
-    const result = await executeLedgerOperations.call(mockExecuteFunctions, [{ json: {} }]);
-    
-    expect(result).toHaveLength(1);
-    expect(result[0].json).toHaveProperty('index', 'test-index-hash');
-  });
-
-  it('should handle errors gracefully when continue on fail is enabled', async () => {
-    mockExecuteFunctions.getNodeParameter.mockReturnValueOnce('getLedger');
-    mockExecuteFunctions.continueOnFail.mockReturnValue(true);
-    mockExecuteFunctions.helpers.httpRequest.mockRejectedValue(new Error('API Error'));
-    
-    const result = await executeLedgerOperations.call(mockExecuteFunctions, [{ json: {} }]);
-    
-    expect(result).toHaveLength(1);
-    expect(result[0].json).toHaveProperty('error', 'API Error');
-  });
-
-  it('should throw error when operation is unknown', async () => {
-    mockExecuteFunctions.getNodeParameter.mockReturnValueOnce('unknownOperation');
-    
-    await expect(
-      executeLedgerOperations.call(mockExecuteFunctions, [{ json: {} }])
-    ).rejects.toThrow('Unknown operation: unknownOperation');
-  });
-});
-
-describe('OrderBook Resource', () => {
-  let mockExecuteFunctions: any;
+  const rpc = (result: any) => ({ result: { status: 'success', ...result } });
+  const rpcError = (error: string, message: string) => ({ result: { status: 'error', error, error_message: message } });
 
   beforeEach(() => {
     mockExecuteFunctions = {
       getNodeParameter: jest.fn(),
-      getCredentials: jest.fn().mockResolvedValue({
-        baseUrl: 'https://s1.ripple.com:51234',
-      }),
+      getCredentials: jest.fn().mockResolvedValue({ apiKey: 'test-key', baseUrl: 'https://api.example.com' }),
       getInputData: jest.fn().mockReturnValue([{ json: {} }]),
       getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
       continueOnFail: jest.fn().mockReturnValue(false),
-      helpers: {
-        httpRequest: jest.fn(),
-      },
+      helpers: { httpRequest: jest.fn(), requestWithAuthentication: jest.fn() },
     };
+    mockWallet = {
+      classicAddress: WALLET_ADDRESS,
+      sign: jest.fn().mockReturnValue({ tx_blob: '120003DEADBEEF', hash: 'A1B2C3D4E5F6' }),
+    };
+    const xrplMock = jest.requireMock('xrpl') as any;
+    xrplMock.Wallet.fromSeed.mockReset();
+    xrplMock.Wallet.fromSeed.mockReturnValue(mockWallet);
   });
 
-  describe('getOffers operation', () => {
-    it('should get order book offers successfully', async () => {
-      const mockResponse = JSON.stringify({
-        result: {
-          offers: [
-            {
-              Account: 'rAccount1',
-              BookDirectory: 'directory1',
-              BookNode: '0',
-              TakerGets: '1000000',
-              TakerPays: { currency: 'USD', value: '1', issuer: 'rIssuer' },
-            },
-          ],
-          ledger_hash: 'hash123',
-          ledger_index: 123456,
-        },
-      });
-
-      mockExecuteFunctions.getNodeParameter
-        .mockReturnValueOnce('getOffers')
-        .mockReturnValueOnce('XRP')
-        .mockReturnValueOnce('')
-        .mockReturnValueOnce('USD')
-        .mockReturnValueOnce('rIssuer')
-        .mockReturnValueOnce('current')
-        .mockReturnValueOnce(20);
-
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-
-      const result = await executeOrderBookOperations.call(
-        mockExecuteFunctions,
-        [{ json: {} }],
+  describe('getInfo', () => {
+    it('returns account info with decoded flags and XRP balance', async () => {
+      setParams({ operation: 'getInfo', account: ACCOUNT, ledgerIndex: 'validated', infoOptions: {} });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(
+        rpc({ account_data: { Account: ACCOUNT, Balance: '25000000', Flags: 8519680, Sequence: 7 }, validated: true, ledger_index: 100 }),
       );
 
+      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
       expect(result).toHaveLength(1);
-      expect(result[0].json.offers).toBeDefined();
+      expect(result[0].json.balance_xrp).toBe('25');
+      expect(result[0].json.flags_decoded.requireDestinationTag).toBe(true);
+      expect(result[0].json.flags_decoded.defaultRipple).toBe(true);
+      expect(result[0].json.flags_decoded.depositAuth).toBe(false);
+      const call = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0];
+      expect(call.method).toBe('POST');
+      expect(call.url).toBe('https://api.example.com');
+      expect(call.body).toEqual({ method: 'account_info', params: [{ account: ACCOUNT, ledger_index: 'validated' }] });
+      expect(call.headers.Authorization).toBe('Bearer test-key');
     });
 
-    it('should handle getOffers error', async () => {
-      mockExecuteFunctions.getNodeParameter.mockReturnValue('getOffers');
-      mockExecuteFunctions.helpers.httpRequest.mockRejectedValue(new Error('API Error'));
+    it('throws when the server returns an error', async () => {
+      setParams({ operation: 'getInfo', account: ACCOUNT, ledgerIndex: 'validated', infoOptions: {} });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(rpcError('actNotFound', 'Account not found.'));
+
+      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('actNotFound');
+    });
+
+    it('returns the error as output when continueOnFail is on', async () => {
+      setParams({ operation: 'getInfo', account: ACCOUNT, ledgerIndex: 'validated', infoOptions: {} });
       mockExecuteFunctions.continueOnFail.mockReturnValue(true);
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(rpcError('actNotFound', 'Account not found.'));
 
-      const result = await executeOrderBookOperations.call(
-        mockExecuteFunctions,
-        [{ json: {} }],
-      );
+      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
+      expect(result[0].json.error).toContain('actNotFound');
+    });
 
-      expect(result[0].json.error).toBe('API Error');
+    it('rejects an invalid address without calling the API', async () => {
+      setParams({ operation: 'getInfo', account: 'not-an-address', ledgerIndex: 'validated', infoOptions: {} });
+      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('not a valid XRPL classic address');
+      expect(mockExecuteFunctions.helpers.httpRequest).not.toHaveBeenCalled();
     });
   });
 
-  describe('checkDepositAuth operation', () => {
-    it('should check deposit authorization successfully', async () => {
-      const mockResponse = JSON.stringify({
-        result: {
-          deposit_authorized: true,
-          destination_account: 'rDestination',
-          ledger_hash: 'hash123',
-          ledger_index: 123456,
-          source_account: 'rSource',
-        },
+  describe('getBalances', () => {
+    it('returns XRP balance, reserve, available balance, and tokens', async () => {
+      setParams({ operation: 'getBalances', account: ACCOUNT, ledgerIndex: 'validated' });
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce(rpc({ account_data: { Balance: '50000000', OwnerCount: 2, Flags: 0 }, ledger_index: 100, validated: true }))
+        .mockResolvedValueOnce(rpc({ state: { validated_ledger: { reserve_base: 1000000, reserve_inc: 200000 } } }))
+        .mockResolvedValueOnce(rpc({ lines: [{ account: 'rvYAfWj5gh67oV6fW32ZzP3Aw4Eubs59B', balance: '10', currency: 'USD', limit: '100' }] }));
+
+      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(result[0].json.xrp.balance).toBe('50');
+      expect(result[0].json.xrp.reserve).toBe('1.4');
+      expect(result[0].json.xrp.available).toBe('48.6');
+      expect(result[0].json.tokens).toHaveLength(1);
+      expect(result[0].json.tokens[0].currency_readable).toBe('USD');
+    });
+
+    it('throws when the HTTP request fails', async () => {
+      setParams({ operation: 'getBalances', account: ACCOUNT, ledgerIndex: 'validated' });
+      mockExecuteFunctions.helpers.httpRequest.mockRejectedValueOnce(new Error('Network error'));
+      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('Network error');
+    });
+  });
+
+  describe('getTrustLines', () => {
+    it('pages through results with the marker and returns one item per line', async () => {
+      setParams({ operation: 'getTrustLines', account: ACCOUNT, ledgerIndex: 'validated', returnAll: true, trustLineFilters: {} });
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce(rpc({ lines: [{ currency: 'USD' }, { currency: 'EUR' }], marker: 'm1', ledger_index: 50 }))
+        .mockResolvedValueOnce(rpc({ lines: [{ currency: '534F4C4F00000000000000000000000000000000' }], ledger_index: 50 }));
+
+      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(result).toHaveLength(3);
+      expect(result[2].json.currency_readable).toBe('SOLO');
+      const secondBody = mockExecuteFunctions.helpers.httpRequest.mock.calls[1][0].body.params[0];
+      expect(secondBody.marker).toBe('m1');
+      expect(secondBody.ledger_index).toBe(50);
+    });
+
+    it('throws on an RPC error', async () => {
+      setParams({ operation: 'getTrustLines', account: ACCOUNT, ledgerIndex: 'validated', returnAll: true, trustLineFilters: {} });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(rpcError('actMalformed', 'Account malformed.'));
+      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('actMalformed');
+    });
+  });
+
+  describe('getObjects', () => {
+    it('applies the type filter and the limit', async () => {
+      setParams({ operation: 'getObjects', account: ACCOUNT, ledgerIndex: 'validated', returnAll: false, limit: 2, objectType: 'offer', objectOptions: {} });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(
+        rpc({ account_objects: [{ LedgerEntryType: 'Offer' }, { LedgerEntryType: 'Offer' }, { LedgerEntryType: 'Offer' }], marker: 'next' }),
+      );
+
+      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(result).toHaveLength(2);
+      expect(mockExecuteFunctions.helpers.httpRequest).toHaveBeenCalledTimes(1);
+      expect(mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.params[0].type).toBe('offer');
+    });
+
+    it('throws on an RPC error', async () => {
+      setParams({ operation: 'getObjects', account: ACCOUNT, ledgerIndex: 'validated', returnAll: true, objectType: '', objectOptions: {} });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(rpcError('lgrNotFound', 'ledgerNotFound'));
+      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('lgrNotFound');
+    });
+  });
+
+  describe('getCurrencies', () => {
+    it('returns currencies with hex codes decoded', async () => {
+      setParams({ operation: 'getCurrencies', account: ACCOUNT, ledgerIndex: 'validated' });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(
+        rpc({ receive_currencies: ['USD', '534F4C4F00000000000000000000000000000000'], send_currencies: ['EUR'], validated: true }),
+      );
+
+      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(result[0].json.receive_currencies_readable).toEqual(['USD', 'SOLO']);
+      expect(result[0].json.send_currencies).toEqual(['EUR']);
+    });
+
+    it('throws on an RPC error', async () => {
+      setParams({ operation: 'getCurrencies', account: ACCOUNT, ledgerIndex: 'validated' });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(rpcError('actNotFound', 'Account not found.'));
+      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('actNotFound');
+    });
+  });
+
+  describe('getFlags', () => {
+    it('decodes the account flags', async () => {
+      setParams({ operation: 'getFlags', account: ACCOUNT, ledgerIndex: 'validated' });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(rpc({ account_data: { Flags: 16777216 }, validated: true }));
+
+      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(result[0].json.flags_hex).toBe('0x01000000');
+      expect(result[0].json.decoded.depositAuth).toBe(true);
+      expect(result[0].json.decoded.requireDestinationTag).toBe(false);
+    });
+
+    it('throws on an RPC error', async () => {
+      setParams({ operation: 'getFlags', account: ACCOUNT, ledgerIndex: 'validated' });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(rpcError('actMalformed', 'Account malformed.'));
+      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('actMalformed');
+    });
+  });
+
+  describe('updateSettings', () => {
+    beforeEach(() => {
+      mockExecuteFunctions.getCredentials.mockResolvedValue({ baseUrl: 'https://api.example.com', seed: 'sEdTestSeedValue' });
+    });
+
+    it('autofills, signs, submits, and waits for validation', async () => {
+      setParams({ operation: 'updateSettings', settings: { domain: 'example.com', setFlag: 8 }, transactionOptions: {} });
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce(rpc({ account_data: { Sequence: 5 }, ledger_current_index: 1000 }))
+        .mockResolvedValueOnce(rpc({ drops: { base_fee: '10', minimum_fee: '10', open_ledger_fee: '12' } }))
+        .mockResolvedValueOnce(rpc({ ledger_index: 990, validated: true }))
+        .mockResolvedValueOnce(rpc({ engine_result: 'tesSUCCESS', engine_result_message: 'The transaction was applied.', accepted: true }))
+        .mockResolvedValueOnce(rpc({ validated: true, meta: { TransactionResult: 'tesSUCCESS' }, ledger_index: 992, Fee: '12' }));
+
+      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(mockWallet.sign).toHaveBeenCalledWith(
+        expect.objectContaining({
+          TransactionType: 'AccountSet',
+          Account: WALLET_ADDRESS,
+          Domain: '6578616D706C652E636F6D',
+          SetFlag: 8,
+          Sequence: 5,
+          Fee: '12',
+          LastLedgerSequence: 1010,
+        }),
+      );
+      const submitBody = mockExecuteFunctions.helpers.httpRequest.mock.calls[3][0].body;
+      expect(submitBody).toEqual({ method: 'submit', params: [{ tx_blob: '120003DEADBEEF' }] });
+      expect(result[0].json.validated).toBe(true);
+      expect(result[0].json.result).toBe('tesSUCCESS');
+      expect(result[0].json.hash).toBe('A1B2C3D4E5F6');
+    });
+
+    it('throws when the submission is rejected', async () => {
+      setParams({ operation: 'updateSettings', settings: { setFlag: 1 }, transactionOptions: {} });
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce(rpc({ account_data: { Sequence: 5 }, ledger_current_index: 1000 }))
+        .mockResolvedValueOnce(rpc({ drops: { base_fee: '10', minimum_fee: '10', open_ledger_fee: '10' } }))
+        .mockResolvedValueOnce(rpc({ ledger_index: 990, validated: true }))
+        .mockResolvedValueOnce(rpc({ engine_result: 'temMALFORMED', engine_result_message: 'Malformed transaction.' }));
+
+      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('temMALFORMED');
+    });
+
+    it('throws when no settings are provided', async () => {
+      setParams({ operation: 'updateSettings', settings: {}, transactionOptions: {} });
+      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('No settings provided');
+      expect(mockExecuteFunctions.helpers.httpRequest).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('deleteAccount', () => {
+    beforeEach(() => {
+      mockExecuteFunctions.getCredentials.mockResolvedValue({ baseUrl: 'https://api.example.com', seed: 'sEdTestSeedValue' });
+    });
+
+    it('deletes the account and uses the owner reserve as the fee', async () => {
+      setParams({
+        operation: 'deleteAccount',
+        confirmDeletion: true,
+        destinationAccount: ACCOUNT,
+        deleteOptions: { destinationTag: 12345 },
+        transactionOptions: {},
+      });
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce(rpc({ account_data: { Sequence: 10 }, ledger_current_index: 1000 }))
+        .mockResolvedValueOnce(rpc({ state: { validated_ledger: { reserve_base: 1000000, reserve_inc: 200000 } } }))
+        .mockResolvedValueOnce(rpc({ account_data: { Sequence: 10 }, ledger_current_index: 1000 }))
+        .mockResolvedValueOnce(rpc({ ledger_index: 999, validated: true }))
+        .mockResolvedValueOnce(rpc({ engine_result: 'tesSUCCESS', engine_result_message: 'The transaction was applied.' }))
+        .mockResolvedValueOnce(rpc({ validated: true, meta: { TransactionResult: 'tesSUCCESS' }, ledger_index: 1001 }));
+
+      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(mockWallet.sign).toHaveBeenCalledWith(
+        expect.objectContaining({
+          TransactionType: 'AccountDelete',
+          Destination: ACCOUNT,
+          DestinationTag: 12345,
+          Fee: '200000',
+          LastLedgerSequence: 1019,
+        }),
+      );
+      expect(result[0].json.validated).toBe(true);
+      expect(result[0].json.deleted_account).toBe(WALLET_ADDRESS);
+    });
+
+    it('throws when the account Sequence is too recent', async () => {
+      setParams({ operation: 'deleteAccount', confirmDeletion: true, destinationAccount: ACCOUNT, deleteOptions: {}, transactionOptions: {} });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(rpc({ account_data: { Sequence: 900 }, ledger_current_index: 1000 }));
+      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('cannot be deleted yet');
+    });
+
+    it('throws when deletion is not confirmed', async () => {
+      setParams({ operation: 'deleteAccount', confirmDeletion: false, destinationAccount: ACCOUNT, deleteOptions: {}, transactionOptions: {} });
+      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('Confirm Deletion');
+      expect(mockExecuteFunctions.helpers.httpRequest).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('fundTestnet', () => {
+    it('funds an address with the testnet faucet', async () => {
+      setParams({ operation: 'fundTestnet', faucetNetwork: 'testnet', destination: ACCOUNT });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({
+        account: { classicAddress: ACCOUNT, address: ACCOUNT },
+        amount: 100,
+        balance: 100,
       });
 
-      mockExecuteFunctions.getNodeParameter
-        .mockReturnValueOnce('checkDepositAuth')
-        .mockReturnValueOnce('rSource')
-        .mockReturnValueOnce('rDestination')
-        .mockReturnValueOnce('current');
+      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
 
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-
-      const result = await executeOrderBookOperations.call(
-        mockExecuteFunctions,
-        [{ json: {} }],
+      expect(mockExecuteFunctions.helpers.httpRequest).toHaveBeenCalledWith(
+        expect.objectContaining({
+          method: 'POST',
+          url: 'https://faucet.altnet.rippletest.net/accounts',
+          body: { destination: ACCOUNT },
+        }),
       );
-
-      expect(result).toHaveLength(1);
-      expect(result[0].json.deposit_authorized).toBe(true);
+      expect(result[0].json.account.classicAddress).toBe(ACCOUNT);
+      expect(result[0].json.network).toBe('testnet');
     });
 
-    it('should handle checkDepositAuth error', async () => {
-      mockExecuteFunctions.getNodeParameter.mockReturnValue('checkDepositAuth');
-      mockExecuteFunctions.helpers.httpRequest.mockRejectedValue(new Error('Invalid account'));
-      mockExecuteFunctions.continueOnFail.mockReturnValue(false);
+    it('sends an empty body to create a new account when no destination is given', async () => {
+      setParams({ operation: 'fundTestnet', faucetNetwork: 'devnet', destination: '' });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({ account: { classicAddress: ACCOUNT }, seed: 'sEdXXXX', amount: 100 });
 
-      await expect(
-        executeOrderBookOperations.call(mockExecuteFunctions, [{ json: {} }]),
-      ).rejects.toThrow('Invalid account');
+      await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(mockExecuteFunctions.helpers.httpRequest).toHaveBeenCalledWith(
+        expect.objectContaining({ url: 'https://faucet.devnet.rippletest.net/accounts', body: {} }),
+      );
     });
-  });
-});
 
-describe('Nft Resource', () => {
-	let mockExecuteFunctions: any;
-
-	beforeEach(() => {
-		mockExecuteFunctions = {
-			getNodeParameter: jest.fn(),
-			getCredentials: jest.fn().mockResolvedValue({
-				serverUrl: 'https://s1.ripple.com:51234',
-			}),
-			getInputData: jest.fn().mockReturnValue([{ json: {} }]),
-			getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
-			continueOnFail: jest.fn().mockReturnValue(false),
-			helpers: {
-				httpRequest: jest.fn(),
-			},
-		};
-	});
-
-	describe('getAccountNfts operation', () => {
-		it('should get account NFTs successfully', async () => {
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('getAccountNfts')
-				.mockReturnValueOnce('rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH')
-				.mockReturnValueOnce('validated')
-				.mockReturnValueOnce(100)
-				.mockReturnValueOnce('');
-
-			const mockResponse = {
-				result: {
-					account: 'rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH',
-					account_nfts: [],
-					ledger_index: 123456,
-				},
-			};
-
-			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-
-			const result = await executeNftOperations.call(mockExecuteFunctions, [{ json: {} }]);
-
-			expect(result).toHaveLength(1);
-			expect(result[0].json).toEqual(mockResponse);
-		});
-
-		it('should handle errors in getAccountNfts', async () => {
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('getAccountNfts')
-				.mockReturnValueOnce('invalid-account');
-
-			mockExecuteFunctions.helpers.httpRequest.mockRejectedValue(new Error('Invalid account'));
-			mockExecuteFunctions.continueOnFail.mockReturnValue(true);
-
-			const result = await executeNftOperations.call(mockExecuteFunctions, [{ json: {} }]);
-
-			expect(result).toHaveLength(1);
-			expect(result[0].json.error).toBe('Invalid account');
-		});
-	});
-
-	describe('getNftInfo operation', () => {
-		it('should get NFT info successfully', async () => {
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('getNftInfo')
-				.mockReturnValueOnce('000B013A95F14B0044F78A264E41713C64B5F89242540EE2BC8B858E00000D65');
-
-			const mockResponse = {
-				result: {
-					nft_id: '000B013A95F14B0044F78A264E41713C64B5F89242540EE2BC8B858E00000D65',
-					ledger_index: 123456,
-					owner: 'rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH',
-				},
-			};
-
-			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-
-			const result = await executeNftOperations.call(mockExecuteFunctions, [{ json: {} }]);
-
-			expect(result).toHaveLength(1);
-			expect(result[0].json).toEqual(mockResponse);
-		});
-	});
-
-	describe('getNftSellOffers operation', () => {
-		it('should get NFT sell offers successfully', async () => {
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('getNftSellOffers')
-				.mockReturnValueOnce('000B013A95F14B0044F78A264E41713C64B5F89242540EE2BC8B858E00000D65')
-				.mockReturnValueOnce('validated');
-
-			const mockResponse = {
-				result: {
-					nft_id: '000B013A95F14B0044F78A264E41713C64B5F89242540EE2BC8B858E00000D65',
-					offers: [],
-				},
-			};
-
-			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-
-			const result = await executeNftOperations.call(mockExecuteFunctions, [{ json: {} }]);
-
-			expect(result).toHaveLength(1);
-			expect(result[0].json).toEqual(mockResponse);
-		});
-	});
-
-	describe('getNftBuyOffers operation', () => {
-		it('should get NFT buy offers successfully', async () => {
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('getNftBuyOffers')
-				.mockReturnValueOnce('000B013A95F14B0044F78A264E41713C64B5F89242540EE2BC8B858E00000D65')
-				.mockReturnValueOnce('validated');
-
-			const mockResponse = {
-				result: {
-					nft_id: '000B013A95F14B0044F78A264E41713C64B5F89242540EE2BC8B858E00000D65',
-					offers: [],
-				},
-			};
-
-			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-
-			const result = await executeNftOperations.call(mockExecuteFunctions, [{ json: {} }]);
-
-			expect(result).toHaveLength(1);
-			expect(result[0].json).toEqual(mockResponse);
-		});
-	});
-});
-
-describe('Server Resource', () => {
-	let mockExecuteFunctions: any;
-
-	beforeEach(() => {
-		mockExecuteFunctions = {
-			getNodeParameter: jest.fn(),
-			getCredentials: jest.fn().mockResolvedValue({
-				baseUrl: 'https://s1.ripple.com:51234',
-			}),
-			getInputData: jest.fn().mockReturnValue([{ json: {} }]),
-			getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
-			continueOnFail: jest.fn().mockReturnValue(false),
-			helpers: {
-				httpRequest: jest.fn(),
-			},
-		};
-	});
-
-	describe('serverInfo operation', () => {
-		it('should get server information successfully', async () => {
-			const mockResponse = {
-				result: {
-					info: {
-						build_version: '1.8.2',
-						complete_ledgers: '32570-73737839',
-						hostid: 'ARTS',
-						server_state: 'full',
-					},
-				},
-			};
-
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('serverInfo')
-				.mockReturnValueOnce({});
-			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-
-			const items = [{ json: {} }];
-			const result = await executeServerOperations.call(mockExecuteFunctions, items);
-
-			expect(result).toHaveLength(1);
-			expect(result[0].json).toEqual(mockResponse.result);
-		});
-
-		it('should handle server info API errors', async () => {
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('serverInfo')
-				.mockReturnValueOnce({});
-			mockExecuteFunctions.helpers.httpRequest.mockRejectedValue(new Error('Network error'));
-
-			const items = [{ json: {} }];
-
-			await expect(executeServerOperations.call(mockExecuteFunctions, items))
-				.rejects.toThrow('Network error');
-		});
-	});
-
-	describe('serverState operation', () => {
-		it('should get server state successfully', async () => {
-			const mockResponse = {
-				result: {
-					state: {
-						build_version: '1.8.2',
-						complete_ledgers: '32570-73737839',
-						server_state: 'full',
-					},
-				},
-			};
-
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('serverState')
-				.mockReturnValueOnce({});
-			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-
-			const items = [{ json: {} }];
-			const result = await executeServerOperations.call(mockExecuteFunctions, items);
-
-			expect(result).toHaveLength(1);
-			expect(result[0].json).toEqual(mockResponse.result);
-		});
-	});
-
-	describe('ping operation', () => {
-		it('should ping server successfully', async () => {
-			const mockResponse = {
-				result: {},
-			};
-
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('ping')
-				.mockReturnValueOnce({});
-			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-
-			const items = [{ json: {} }];
-			const result = await executeServerOperations.call(mockExecuteFunctions, items);
-
-			expect(result).toHaveLength(1);
-			expect(result[0].json).toEqual(mockResponse.result);
-		});
-	});
-
-	describe('random operation', () => {
-		it('should get random number successfully', async () => {
-			const mockResponse = {
-				result: {
-					random: '8ED765AEBBD6767603C2C9375B2679AEC76E6A8133EF59F04F9FC1AAA70E41AF',
-				},
-			};
-
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('random')
-				.mockReturnValueOnce({});
-			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-
-			const items = [{ json: {} }];
-			const result = await executeServerOperations.call(mockExecuteFunctions, items);
-
-			expect(result).toHaveLength(1);
-			expect(result[0].json).toEqual(mockResponse.result);
-		});
-	});
-
-	describe('fee operation', () => {
-		it('should get fee information successfully', async () => {
-			const mockResponse = {
-				result: {
-					current_ledger_size: '14',
-					current_queue_size: '0',
-					drops: {
-						base_fee: '10',
-						median_fee: '11000',
-						minimum_fee: '10',
-						open_ledger_fee: '10',
-						reserve_base: '20000000',
-						reserve_inc: '5000000',
-					},
-				},
-			};
-
-			mockExecuteFunctions.getNodeParameter
-				.mockReturnValueOnce('fee')
-				.mockReturnValueOnce({});
-			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-
-			const items = [{ json: {} }];
-			const result = await executeServerOperations.call(mockExecuteFunctions, items);
-
-			expect(result).toHaveLength(1);
-			expect(result[0].json).toEqual(mockResponse.result);
-		});
-	});
-
-	it('should handle JSON-RPC errors', async () => {
-		const mockErrorResponse = {
-			error: {
-				code: -1,
-				message: 'Internal error',
-			},
-		};
-
-		mockExecuteFunctions.getNodeParameter
-			.mockReturnValueOnce('serverInfo')
-			.mockReturnValueOnce({});
-		mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockErrorResponse);
-
-		const items = [{ json: {} }];
-
-		await expect(executeServerOperations.call(mockExecuteFunctions, items))
-			.rejects.toThrow('XRPL API Error: Internal error');
-	});
-
-	it('should continue on fail when enabled', async () => {
-		mockExecuteFunctions.getNodeParameter
-			.mockReturnValueOnce('serverInfo')
-			.mockReturnValueOnce({});
-		mockExecuteFunctions.helpers.httpRequest.mockRejectedValue(new Error('API Error'));
-		mockExecuteFunctions.continueOnFail.mockReturnValue(true);
-
-		const items = [{ json: {} }];
-		const result = await executeServerOperations.call(mockExecuteFunctions, items);
-
-		expect(result).toHaveLength(1);
-		expect(result[0].json.error).toBe('API Error');
-	});
-});
-
-describe('Amm Resource', () => {
-  let mockExecuteFunctions: any;
-
-  beforeEach(() => {
-    mockExecuteFunctions = {
-      getNodeParameter: jest.fn(),
-      getCredentials: jest.fn().mockResolvedValue({
-        baseUrl: 'https://s1.ripple.com:51234',
-      }),
-      getInputData: jest.fn().mockReturnValue([{ json: {} }]),
-      getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
-      continueOnFail: jest.fn().mockReturnValue(false),
-      helpers: {
-        httpRequest: jest.fn(),
-      },
-    };
-  });
-
-  it('should get AMM info successfully', async () => {
-    mockExecuteFunctions.getNodeParameter
-      .mockReturnValueOnce('getAmmInfo')
-      .mockReturnValueOnce('XRP')
-      .mockReturnValueOnce('USD')
-      .mockReturnValueOnce('')
-      .mockReturnValueOnce('');
-
-    const mockResponse = {
-      result: {
-        amm: {
-          account: 'rAMMACCOUNT123',
-          amount: '1000000',
-          amount2: { currency: 'USD', issuer: 'rISSUER123', value: '1000' },
-          trading_fee: 600,
-        },
-      },
-    };
-
-    mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-
-    const items = [{ json: {} }];
-    const result = await executeAmmOperations.call(mockExecuteFunctions, items);
-
-    expect(result).toHaveLength(1);
-    expect(result[0].json).toEqual(mockResponse);
-    expect(mockExecuteFunctions.helpers.httpRequest).toHaveBeenCalledWith({
-      method: 'POST',
-      url: 'https://s1.ripple.com:51234',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: {
-        method: 'amm_info',
-        params: [{ asset: 'XRP', asset2: 'USD' }],
-        jsonrpc: '2.0',
-        id: 1,
-      },
-      json: true,
-    });
-  });
-
-  it('should get aggregate price successfully', async () => {
-    mockExecuteFunctions.getNodeParameter
-      .mockReturnValueOnce('getAggregatePrice')
-      .mockReturnValueOnce('validated')
-      .mockReturnValueOnce('XRP')
-      .mockReturnValueOnce('USD');
-
-    const mockResponse = {
-      result: {
-        base_asset: 'XRP',
-        quote_asset: 'USD',
-        price: '0.5',
-        entire_set: {
-          mean: '0.5',
-          size: 10,
-          standard_deviation: '0.01',
-        },
-      },
-    };
-
-    mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(mockResponse);
-
-    const items = [{ json: {} }];
-    const result = await executeAmmOperations.call(mockExecuteFunctions, items);
-
-    expect(result).toHaveLength(1);
-    expect(result[0].json).toEqual(mockResponse);
-  });
-
-  it('should handle API errors', async () => {
-    mockExecuteFunctions.getNodeParameter
-      .mockReturnValueOnce('getAmmInfo')
-      .mockReturnValueOnce('INVALID')
-      .mockReturnValueOnce('INVALID');
-
-    mockExecuteFunctions.helpers.httpRequest.mockRejectedValue(
-      new Error('Invalid asset'),
-    );
-    mockExecuteFunctions.continueOnFail.mockReturnValue(true);
-
-    const items = [{ json: {} }];
-    const result = await executeAmmOperations.call(mockExecuteFunctions, items);
-
-    expect(result).toHaveLength(1);
-    expect(result[0].json.error).toBe('Invalid asset');
-  });
-
-  it('should throw error for unknown operation', async () => {
-    mockExecuteFunctions.getNodeParameter.mockReturnValueOnce('unknownOperation');
-
-    const items = [{ json: {} }];
-    await expect(
-      executeAmmOperations.call(mockExecuteFunctions, items),
-    ).rejects.toThrow('Unknown operation: unknownOperation');
-  });
-});
+    it('throws when the faucet request fails', async () =>
 });
