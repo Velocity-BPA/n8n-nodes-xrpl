@@ -8,25 +8,25 @@
 >
 > For licensing information, visit https://velobpa.com/licensing or contact licensing@velobpa.com.
 
-This n8n community node integrates the XRP Ledger (XRPL) into your workflows. It implements one resource, **Account**, which covers reading account state from the ledger: XRP balances and settings, trust lines, offers, ledger objects, NFTs, payment channels, and transaction history. You can use it to monitor wallets, reconcile balances, and trigger automations from on-ledger activity.
+This n8n community node integrates with the XRP Ledger (XRPL) and provides 8 resources (Account, Payment, Trust Line, Offer, NFToken, Escrow, Transaction, and Ledger). It lets you query ledger state, send XRP and issued-currency payments, manage trust lines and DEX offers, mint and trade NFTs, create time-based escrows, and inspect transactions and ledgers directly from your n8n workflows.
 
 ![n8n Community Node](https://img.shields.io/badge/n8n-Community%20Node-blue)
 ![License](https://img.shields.io/badge/license-BSL--1.1-blue)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.3-blue)
-![XRPL](https://img.shields.io/badge/XRP%20Ledger-Account-black)
-![Resources](https://img.shields.io/badge/resources-1-green)
-![Auth](https://img.shields.io/badge/auth-API%20Key-orange)
+![XRPL](https://img.shields.io/badge/XRP%20Ledger-Supported-blue)
+![Resources](https://img.shields.io/badge/resources-8-blue)
+![Networks](https://img.shields.io/badge/networks-Mainnet%20%7C%20Testnet%20%7C%20Devnet-blue)
 
 ## Features
 
-- **Account Information** - Retrieve XRP balance, sequence number, flags, and settings for any XRPL account
-- **Trust Line Lookup** - List the issued-currency trust lines an account holds or has extended
-- **Offer Tracking** - Inspect an account's open DEX offers
-- **Transaction History** - Page through the transactions affecting an account, with ledger range filters
-- **NFT Visibility** - List the NFTs owned by an account
-- **Ledger Object Queries** - Retrieve the objects an account owns, such as checks, escrows, and tickets
-- **Payment Channel Insight** - View payment channels opened from an account
-- **API Key Authentication** - Credentials are stored securely in the n8n credential manager
+- **Account Management** - Retrieve account info, XRP and token balances, ledger objects, and transaction history, and update account settings
+- **Payments** - Send XRP and issued-currency payments, including cross-currency payments with path finding
+- **Trust Lines** - Create, modify, remove, and list trust lines for issued currencies
+- **DEX Offers** - Place and cancel offers on the XRPL decentralized exchange and inspect order books
+- **NFToken Support** - Mint, burn, and trade NFTs with full buy/sell offer management (XLS-20)
+- **Escrow** - Create, finish, and cancel escrows, and list pending escrows for an account
+- **Transaction Tools** - Look up transactions by hash, submit signed blobs, and review account transaction history
+- **Ledger Inspection** - Query ledgers, ledger entries, current fees, and server status across Mainnet, Testnet, and Devnet
 
 ## Installation
 
@@ -59,19 +59,16 @@ n8n start
 
 ## Credentials Setup
 
-The node authenticates with an API key.
+This node authenticates with an API key issued by your XRPL node provider.
 
 | Field | Description | Required |
 |-------|-------------|----------|
-| API Key | API key issued by your XRPL node or provider, sent with each request | Yes |
-| Server URL | Endpoint of the XRPL server or provider you want to query. Use the endpoint supplied by your provider | Yes |
+| API Key | API key issued by your XRPL node/RPC provider | Yes |
+| Network | XRPL network to connect to: Mainnet, Testnet, or Devnet | Yes |
+| Server URL | Custom JSON-RPC or WebSocket endpoint; overrides the default for the selected network | No |
+| Account Secret | Family seed or secret used to sign transactions that modify ledger state (Payment, Offer, Escrow, etc.) | No (required for write operations) |
 
-To configure the credentials:
-
-1. In n8n, go to **Credentials** → **New**
-2. Search for **XRPL API**
-3. Enter your API key and server URL
-4. Click **Save**
+> **Security tip:** Use Testnet or Devnet credentials while developing workflows. Never share or commit account secrets.
 
 ## Resources & Operations
 
@@ -79,79 +76,163 @@ To configure the credentials:
 
 | Operation | Description |
 |-----------|-------------|
-| Get Info | Retrieve account data such as XRP balance, sequence, owner count, and flags |
-| Get Lines | List the trust lines connected to an account |
-| Get Currencies | List the currencies an account can send or receive |
-| Get Objects | List the ledger objects owned by an account |
-| Get Offers | List the open offers placed by an account |
-| Get Transactions | Retrieve the transaction history for an account |
-| Get Channels | List the payment channels opened from an account |
-| Get NFTs | List the NFTs owned by an account |
-| Get Gateway Balances | Retrieve the obligations and balances of an issuing account |
-| Check NoRipple | Check trust lines for recommended NoRipple settings |
+| Get Info | Retrieve account root data such as sequence, flags, and owner count |
+| Get Balances | Get the XRP balance and issued-currency balances for an account |
+| Get Objects | List ledger objects owned by an account |
+| Get Transactions | Retrieve transaction history for an account |
+| Get Offers | List open DEX offers placed by an account |
+| Get Channels | List payment channels associated with an account |
+| Set Account Settings | Update account flags, domain, and other account settings |
+| Delete Account | Delete an account and send its remaining XRP to a destination |
+
+### 2. Payment
+
+| Operation | Description |
+|-----------|-------------|
+| Send XRP | Send XRP from one account to another |
+| Send Issued Currency | Send an issued token (IOU) to a destination account |
+| Send Cross-Currency | Send a payment that converts between currencies using paths |
+| Find Paths | Discover available payment paths between two accounts |
+| Get Payment Status | Check the validation status and delivered amount of a payment |
+
+### 3. Trust Line
+
+| Operation | Description |
+|-----------|-------------|
+| Create | Create a trust line to an issuer for a currency with a limit |
+| Update Limit | Modify the limit of an existing trust line |
+| Remove | Remove a trust line by setting its limit to zero |
+| Get All | List all trust lines for an account |
+| Get By Currency | Retrieve trust lines filtered by currency or issuer |
+
+### 4. Offer
+
+| Operation | Description |
+|-----------|-------------|
+| Create | Place an offer on the decentralized exchange |
+| Cancel | Cancel an existing offer by sequence number |
+| Get Account Offers | List open offers for an account |
+| Get Order Book | Retrieve bids and asks for a currency pair |
+
+### 5. NFToken
+
+| Operation | Description |
+|-----------|-------------|
+| Mint | Mint a new NFToken with URI, taxon, flags, and transfer fee |
+| Burn | Burn an NFToken |
+| Get Account NFTs | List NFTokens owned by an account |
+| Create Offer | Create a buy or sell offer for an NFToken |
+| Accept Offer | Accept a buy or sell offer for an NFToken |
+| Cancel Offer | Cancel one or more NFToken offers |
+| Get Buy Offers | List buy offers for a specific NFToken |
+| Get Sell Offers | List sell offers for a specific NFToken |
+
+### 6. Escrow
+
+| Operation | Description |
+|-----------|-------------|
+| Create | Create an escrow with a release time and/or condition |
+| Finish | Release escrowed XRP to the destination |
+| Cancel | Cancel an expired escrow and return funds to the owner |
+| Get Escrows | List pending escrows for an account |
+
+### 7. Transaction
+
+| Operation | Description |
+|-----------|-------------|
+| Get | Retrieve a transaction by its hash |
+| Submit | Submit a signed transaction blob to the network |
+| Get Account Transactions | Retrieve transactions affecting a given account |
+| Wait For Validation | Poll until a transaction is included in a validated ledger |
+
+### 8. Ledger
+
+| Operation | Description |
+|-----------|-------------|
+| Get Current | Retrieve the current open ledger index |
+| Get Closed | Retrieve the most recently closed ledger |
+| Get Ledger | Retrieve a ledger by index or hash |
+| Get Ledger Entry | Retrieve a specific ledger entry by ID or type |
+| Get Fee | Retrieve current transaction cost and fee levels |
+| Get Server Info | Retrieve server status and network information |
 
 ## Usage Examples
 
-### Get Account Info
+### Check an Account's Balances
 
 ```javascript
-// Account: Get Info
+// Account → Get Balances
 {
   "resource": "account",
-  "operation": "getInfo",
-  "account": "rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH",
+  "operation": "getBalances",
+  "account": "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
   "ledgerIndex": "validated"
 }
 ```
 
-### List Trust Lines for a Specific Peer
+### Send XRP
 
 ```javascript
-// Account: Get Lines
+// Payment → Send XRP
 {
-  "resource": "account",
-  "operation": "getLines",
-  "account": "rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH",
-  "peer": "rvYAfWj5gh67oV6fW32ZzP3Aw4Eubs59B",
-  "limit": 50
+  "resource": "payment",
+  "operation": "sendXrp",
+  "destination": "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe",
+  "amount": "25",            // in XRP
+  "destinationTag": 12345,
+  "memo": "Invoice #1042"
 }
 ```
 
-### Retrieve Recent Transactions
+### Create a Trust Line and Place a DEX Offer
 
 ```javascript
-// Account: Get Transactions
+// Trust Line → Create
 {
-  "resource": "account",
-  "operation": "getTransactions",
-  "account": "rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH",
-  "ledgerIndexMin": -1,
-  "ledgerIndexMax": -1,
-  "limit": 20,
-  "forward": false
+  "resource": "trustLine",
+  "operation": "create",
+  "currency": "USD",
+  "issuer": "rhub8VRN55s94qWKDv6jmDy1pUykJzF3wq",
+  "limit": "1000"
+}
+
+// Offer → Create
+{
+  "resource": "offer",
+  "operation": "create",
+  "takerGets": { "currency": "XRP", "value": "100" },
+  "takerPays": {
+    "currency": "USD",
+    "issuer": "rhub8VRN55s94qWKDv6jmDy1pUykJzF3wq",
+    "value": "52"
+  }
 }
 ```
 
-### Process Account Balance in a Code Node
+### Mint an NFToken
 
 ```javascript
-// Code node after Account: Get Info
-const drops = $input.first().json.account_data.Balance;
-const xrp = Number(drops) / 1_000_000;
-
-return [{ json: { balanceXrp: xrp, lowBalance: xrp < 10 } }];
+// NFToken → Mint
+{
+  "resource": "nftoken",
+  "operation": "mint",
+  "uri": "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
+  "nftokenTaxon": 0,
+  "transferFee": 500,        // 5.00%
+  "flags": { "transferable": true, "burnable": true }
+}
 ```
 
 ## Error Handling
 
 | Error | Description | Solution |
 |-------|-------------|----------|
-| actNotFound | The account address is not funded or does not exist on the ledger | Verify the address and network, and confirm the account has been funded with the base reserve |
-| actMalformed | The account address is invalid | Check that the address is a valid classic address or X-address |
-| Unauthorized / 401 | The API key is missing or invalid | Re-enter the API key in your credentials and confirm it is active |
-| lgrNotFound | The requested ledger index or hash was not found | Use `validated`, `current`, or `closed`, or provide a ledger that exists on the server |
-| slowDown / 429 | The server is rate limiting requests | Reduce request frequency or add a delay between executions |
-| Pagination marker invalid | The marker is stale or does not match the query | Restart the query without a marker, and keep the other parameters unchanged between pages |
+| `actNotFound` | The specified account does not exist on the ledger | Verify the address and network; fund the account with the 1 XRP minimum reserve (or current reserve) |
+| `tecUNFUNDED_PAYMENT` | Sender lacks sufficient XRP or token balance | Check balances and account reserves before sending |
+| `tecNO_LINE` / `tecPATH_DRY` | Required trust line is missing or no payment path has liquidity | Create the trust line or use Find Paths to verify a route |
+| `tefPAST_SEQ` / `tefMAX_LEDGER` | Transaction sequence or ledger window has expired | Retry the operation so a fresh sequence and last-ledger value are used |
+| `Unauthorized` / `401` | Invalid or missing API key | Confirm the API key in your credentials and that it is active with your provider |
+| `Connection error` | Unable to reach the XRPL server | Check the Server URL, network selection, and connectivity |
 
 ## Development
 
@@ -197,4 +278,4 @@ Contributions are welcome! Please ensure:
 
 - **Issues**: [GitHub Issues](https://github.com/Velocity-BPA/n8n-nodes-xrpl/issues)
 - **XRPL Documentation**: [xrpl.org/docs](https://xrpl.org/docs)
-- **n8n Community Nodes**: [docs.n8n.io](https://docs.n8n.io/integrations/community-nodes/)
+- **XRPL Developer Community**: [xrpl.org/community](https://xrpl.org/resources/community)
