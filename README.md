@@ -8,25 +8,25 @@
 >
 > For licensing information, visit https://velobpa.com/licensing or contact licensing@velobpa.com.
 
-This n8n community node provides seamless integration with the XRP Ledger (XRPL) blockchain network. With 8 comprehensive resources including Account, Transaction, Payment, Ledger, OrderBook, NFT, Server, and AMM operations, this node enables developers to build powerful blockchain automation workflows with enterprise-grade reliability and comprehensive XRPL functionality.
+This n8n community node integrates the XRP Ledger (XRPL) into your workflows. It implements one resource, **Account**, which covers reading account state from the ledger: XRP balances and settings, trust lines, offers, ledger objects, NFTs, payment channels, and transaction history. You can use it to monitor wallets, reconcile balances, and trigger automations from on-ledger activity.
 
 ![n8n Community Node](https://img.shields.io/badge/n8n-Community%20Node-blue)
 ![License](https://img.shields.io/badge/license-BSL--1.1-blue)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.3-blue)
-![XRPL](https://img.shields.io/badge/XRPL-Blockchain-green)
-![Crypto](https://img.shields.io/badge/Crypto-Payments-orange)
-![DeFi](https://img.shields.io/badge/DeFi-Compatible-purple)
+![XRPL](https://img.shields.io/badge/XRP%20Ledger-Account-black)
+![Resources](https://img.shields.io/badge/resources-1-green)
+![Auth](https://img.shields.io/badge/auth-API%20Key-orange)
 
 ## Features
 
-- **Complete Account Management** - Query account info, balances, transaction history, and trust lines
-- **Transaction Processing** - Submit, validate, and monitor XRPL transactions with full metadata
-- **Payment Operations** - Send XRP and issued currencies with path finding and multi-hop support
-- **Ledger Data Access** - Retrieve ledger information, close times, and historical data
-- **Order Book Integration** - Access real-time trading data and liquidity information
-- **NFT Functionality** - Mint, transfer, and manage Non-Fungible Tokens on XRPL
-- **Server Information** - Monitor network health, fee levels, and validator status
-- **AMM Support** - Interact with Automated Market Makers for DeFi operations
+- **Account Information** - Retrieve XRP balance, sequence number, flags, and settings for any XRPL account
+- **Trust Line Lookup** - List the issued-currency trust lines an account holds or has extended
+- **Offer Tracking** - Inspect an account's open DEX offers
+- **Transaction History** - Page through the transactions affecting an account, with ledger range filters
+- **NFT Visibility** - List the NFTs owned by an account
+- **Ledger Object Queries** - Retrieve the objects an account owns, such as checks, escrows, and tickets
+- **Payment Channel Insight** - View payment channels opened from an account
+- **API Key Authentication** - Credentials are stored securely in the n8n credential manager
 
 ## Installation
 
@@ -59,11 +59,19 @@ n8n start
 
 ## Credentials Setup
 
+The node authenticates with an API key.
+
 | Field | Description | Required |
 |-------|-------------|----------|
-| API Key | Your XRPL service provider API key | Yes |
-| Network | Target network (Mainnet, Testnet, Devnet) | Yes |
-| Server URL | Custom XRPL server endpoint (optional) | No |
+| API Key | API key issued by your XRPL node or provider, sent with each request | Yes |
+| Server URL | Endpoint of the XRPL server or provider you want to query. Use the endpoint supplied by your provider | Yes |
+
+To configure the credentials:
+
+1. In n8n, go to **Credentials** → **New**
+2. Search for **XRPL API**
+3. Enter your API key and server URL
+4. Click **Save**
 
 ## Resources & Operations
 
@@ -71,131 +79,79 @@ n8n start
 
 | Operation | Description |
 |-----------|-------------|
-| Get Info | Retrieve account information including balance and settings |
-| Get Objects | Fetch account objects like trust lines and offers |
-| Get Transactions | Get transaction history for an account |
-| Get Balances | Retrieve all currency balances for an account |
-
-### 2. Transaction
-
-| Operation | Description |
-|-----------|-------------|
-| Submit | Submit a signed transaction to the network |
-| Get | Retrieve transaction details by hash |
-| Validate | Validate transaction format and signatures |
-| Monitor | Track transaction status and confirmations |
-
-### 3. Payment
-
-| Operation | Description |
-|-----------|-------------|
-| Send XRP | Send XRP payments between accounts |
-| Send Currency | Send issued currencies and tokens |
-| Find Paths | Discover payment paths for cross-currency transfers |
-| Estimate Cost | Calculate transaction fees and exchange rates |
-
-### 4. Ledger
-
-| Operation | Description |
-|-----------|-------------|
-| Get Current | Retrieve current ledger information |
-| Get Historical | Access historical ledger data by index |
-| Get Entries | Fetch specific ledger entries and objects |
-| Get Stats | Get ledger statistics and metrics |
-
-### 5. OrderBook
-
-| Operation | Description |
-|-----------|-------------|
-| Get Offers | Retrieve order book data for currency pairs |
-| Get Trades | Fetch recent trades and execution history |
-| Get Depth | Access market depth and liquidity information |
-| Get Ticker | Get price ticker and 24h statistics |
-
-### 6. Nft
-
-| Operation | Description |
-|-----------|-------------|
-| Mint | Create new NFTs on the XRPL |
-| Transfer | Transfer NFT ownership between accounts |
-| Get Info | Retrieve NFT metadata and properties |
-| Get Collection | Fetch NFTs from a specific collection |
-
-### 7. Server
-
-| Operation | Description |
-|-----------|-------------|
-| Get Info | Retrieve server status and configuration |
-| Get Fees | Get current network fee levels |
-| Get Validators | Access validator list and status |
-| Health Check | Monitor network health and connectivity |
-
-### 8. Amm
-
-| Operation | Description |
-|-----------|-------------|
-| Get Info | Retrieve AMM pool information and statistics |
-| Add Liquidity | Provide liquidity to AMM pools |
-| Remove Liquidity | Withdraw liquidity from AMM pools |
-| Swap | Execute token swaps through AMM |
+| Get Info | Retrieve account data such as XRP balance, sequence, owner count, and flags |
+| Get Lines | List the trust lines connected to an account |
+| Get Currencies | List the currencies an account can send or receive |
+| Get Objects | List the ledger objects owned by an account |
+| Get Offers | List the open offers placed by an account |
+| Get Transactions | Retrieve the transaction history for an account |
+| Get Channels | List the payment channels opened from an account |
+| Get NFTs | List the NFTs owned by an account |
+| Get Gateway Balances | Retrieve the obligations and balances of an issuing account |
+| Check NoRipple | Check trust lines for recommended NoRipple settings |
 
 ## Usage Examples
 
+### Get Account Info
+
 ```javascript
-// Get account balance and info
+// Account: Get Info
 {
+  "resource": "account",
+  "operation": "getInfo",
   "account": "rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH",
-  "ledger_index": "validated"
+  "ledgerIndex": "validated"
 }
 ```
 
+### List Trust Lines for a Specific Peer
+
 ```javascript
-// Send XRP payment
+// Account: Get Lines
 {
-  "account": "rSenderAccount123...",
-  "destination": "rDestAccount456...",
-  "amount": "1000000", // 1 XRP in drops
-  "destination_tag": 12345
+  "resource": "account",
+  "operation": "getLines",
+  "account": "rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH",
+  "peer": "rvYAfWj5gh67oV6fW32ZzP3Aw4Eubs59B",
+  "limit": 50
 }
 ```
 
+### Retrieve Recent Transactions
+
 ```javascript
-// Get order book for XRP/USD pair
+// Account: Get Transactions
 {
-  "taker_pays": {
-    "currency": "USD",
-    "issuer": "rMwjYedjc7qqtKYVLiAccJSmCwih4LnE2q"
-  },
-  "taker_gets": {
-    "currency": "XRP"
-  },
-  "limit": 20
+  "resource": "account",
+  "operation": "getTransactions",
+  "account": "rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH",
+  "ledgerIndexMin": -1,
+  "ledgerIndexMax": -1,
+  "limit": 20,
+  "forward": false
 }
 ```
 
+### Process Account Balance in a Code Node
+
 ```javascript
-// Mint NFT
-{
-  "account": "rNFTIssuer789...",
-  "nftoken_taxon": 0,
-  "transfer_fee": 1000,
-  "flags": {
-    "burnable": true,
-    "transferable": true
-  }
-}
+// Code node after Account: Get Info
+const drops = $input.first().json.account_data.Balance;
+const xrp = Number(drops) / 1_000_000;
+
+return [{ json: { balanceXrp: xrp, lowBalance: xrp < 10 } }];
 ```
 
 ## Error Handling
 
 | Error | Description | Solution |
 |-------|-------------|----------|
-| InvalidCredentials | API key authentication failed | Verify API key and network settings |
-| InsufficientFunds | Account lacks funds for transaction | Check account balance and fee requirements |
-| NetworkTimeout | Connection to XRPL network timed out | Retry request or check network status |
-| InvalidTransaction | Transaction format or signature invalid | Validate transaction parameters and signing |
-| RateLimitExceeded | API rate limit has been exceeded | Implement request throttling or upgrade plan |
-| AccountNotFound | Specified account does not exist | Verify account address format and existence |
+| actNotFound | The account address is not funded or does not exist on the ledger | Verify the address and network, and confirm the account has been funded with the base reserve |
+| actMalformed | The account address is invalid | Check that the address is a valid classic address or X-address |
+| Unauthorized / 401 | The API key is missing or invalid | Re-enter the API key in your credentials and confirm it is active |
+| lgrNotFound | The requested ledger index or hash was not found | Use `validated`, `current`, or `closed`, or provide a ledger that exists on the server |
+| slowDown / 429 | The server is rate limiting requests | Reduce request frequency or add a delay between executions |
+| Pagination marker invalid | The marker is stale or does not match the query | Restart the query without a marker, and keep the other parameters unchanged between pages |
 
 ## Development
 
@@ -240,5 +196,5 @@ Contributions are welcome! Please ensure:
 ## Support
 
 - **Issues**: [GitHub Issues](https://github.com/Velocity-BPA/n8n-nodes-xrpl/issues)
-- **XRPL Documentation**: [XRPL.org Developer Portal](https://xrpl.org/docs.html)
-- **XRPL Community**: [XRPL Developer Discord](https://discord.gg/sfX3ERAMjH)
+- **XRPL Documentation**: [xrpl.org/docs](https://xrpl.org/docs)
+- **n8n Community Nodes**: [docs.n8n.io](https://docs.n8n.io/integrations/community-nodes/)
