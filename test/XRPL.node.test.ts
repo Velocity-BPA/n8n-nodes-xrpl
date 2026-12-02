@@ -17,6 +17,12 @@ jest.mock('n8n-workflow', () => ({
   },
 }));
 
+jest.mock('xrpl', () => ({
+  Wallet: {
+    fromSeed: jest.fn(),
+  },
+}));
+
 describe('XRPL Node', () => {
   let node: XRPL;
 
@@ -67,11 +73,6 @@ describe('XRPL Node', () => {
   });
 
   // Resource-specific tests
-jest.mock('xrpl', () => ({
-  Wallet: {
-    fromSeed: jest.fn(),
-  },
-}));
 
 describe('Account Resource', () => {
   let mockExecuteFunctions: any;
@@ -392,5 +393,11 @@ describe('Account Resource', () => {
       );
     });
 
-    it('throws when the faucet request fails', async () =>
+    it('throws when the faucet request fails', async () => {
+      setParams({ operation: 'fundTestnet', faucetNetwork: 'testnet', destination: '' });
+      mockExecuteFunctions.helpers.httpRequest.mockRejectedValueOnce(new Error('Faucet unavailable'));
+      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('Faucet unavailable');
+    });
+  });
+});
 });
