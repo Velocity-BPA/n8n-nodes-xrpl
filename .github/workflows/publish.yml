@@ -7,20 +7,50 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
           registry-url: 'https://registry.npmjs.org'
+      - name: Tag must match package.json version
+        run: test "v$(node -p "require('./package.json').version")" = "${{ github.event.release.tag_name }}"
       - name: Install
-        run: npm install --no-frozen-lockfile
-        continue-on-error: true
-      - name: Install fallback
-        run: npm install --no-frozen-lockfile --ignore-scripts
+        run: npm install --no-audit --no-fund
       - name: Build
-        run: (node_modules/.bin/tsc --noEmitOnError false --skipLibCheck true || true) && (node_modules/.bin/gulp build:icons || true)
+        run: npm run build
+      - name: Test
+        run: npm test
+      - name: Declared node files exist
+        run: node -e "const p=require('./package.json');const fs=require('fs');for(const f of [...p.n8n.nodes,...p.n8n.credentials]){if(!fs.existsSync(f)){console.error('missing '+f);process.exit(1)}}"
       - name: Publish
-        run: npm publish --access public --ignore-scripts
+        # npm can print its success line and then never exit, so the command is
+        # time-boxed. A timeout is not treated as failure here: the next step
+        # decides by asking the registry.
+        run: |
+          set +e
+          timeout --signal=TERM --kill-after=15 300 npm publish --access public
+          code=$?
+          set -e
+          if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
+            echo "::warning::npm publish did not exit within 5 minutes. Checking the registry instead."
+            exit 0
+          fi
+          exit "$code"
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Wait until npm serves the version
+        # The registry accepts a publish first and serves it minutes later.
+        run: |
+          NAME="$(node -p "require('./package.json').name")"
+          VERSION="$(node -p "require('./package.json').version")"
+          for i in $(seq 1 80); do
+            if [ "$(npm view "$NAME@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
+              echo "$NAME@$VERSION is live on npm."
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::$NAME@$VERSION was not served by npm after 20 minutes."
+          exit 1
