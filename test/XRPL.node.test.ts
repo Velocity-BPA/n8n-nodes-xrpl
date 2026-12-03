@@ -1,36 +1,18 @@
 /**
  * Copyright (c) 2026 Velocity BPA
- * Licensed under the Business Source License 1.1
+ *
+ * Licensed under the Business Source License 1.1 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://github.com/Velocity-BPA/n8n-nodes-xrpl/blob/main/LICENSE.md
+ *
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 import { IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
 import { XRPL, executeAccountOperations, executeEscrowOperations, executeLedgerOperations, executeNFTokenOperations, executeOfferOperations, executePaymentOperations, executeTransactionOperations, executeTrustLineOperations } from '../nodes/XRPL/XRPL.node';
-
-// Top-level (hoisted) xrpl mock so the real ESM-dependent package is never loaded
-jest.mock('xrpl', () => {
-  const sign = jest.fn((_tx: any) => ({ tx_blob: 'DEADBEEF', hash: 'HASH123' }));
-  const makeWallet = () => ({
-    classicAddress: 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe',
-    address: 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe',
-    publicKey: 'ED0000000000000000000000000000000000000000000000000000000000000000',
-    seed: 'sEdTestSeedValue',
-    sign,
-  });
-  return {
-    __sign: sign,
-    __mockSign: sign,
-    Wallet: { fromSeed: jest.fn(makeWallet), generate: jest.fn(makeWallet) },
-    xrpToDrops: (x: any) => String(Math.round(Number(x) * 1000000)),
-    dropsToXrp: (d: any) => Number(d) / 1000000,
-    convertStringToHex: (s: string) => Buffer.from(s, 'utf8').toString('hex').toUpperCase(),
-    decode: jest.fn(() => ({})),
-    hashes: { hashSignedTx: jest.fn(() => 'HASH123') },
-    isValidClassicAddress: (a: string) => /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(a),
-    isValidXAddress: () => false,
-    multisign: jest.fn(() => ''),
-    xAddressToClassicAddress: jest.fn((a: string) => ({ classicAddress: a })),
-  };
-});
 
 // Mock n8n-workflow
 jest.mock('n8n-workflow', () => ({
@@ -81,6 +63,13 @@ describe('XRPL Node', () => {
       expect(node.description.credentials![0].required).toBe(true);
     });
 
+    it('should ask for a credential type that the package provides', () => {
+      const provided = Object.values(jest.requireActual('../credentials/XRPLApi.credentials') as Record<string, any>)
+        .filter((v) => typeof v === 'function')
+        .map((C: any) => new C().name);
+      expect(provided).toContain(node.description.credentials![0].name);
+    });
+
     it('should have parameters with proper displayOptions', () => {
       const params = node.description.properties.filter(
         (p: any) => p.displayOptions?.show?.resource
@@ -93,1758 +82,33 @@ describe('XRPL Node', () => {
   });
 
   // Resource-specific tests
-// executeAccountOperations is expected to be in scope (exported from the generated Account resource module).
-jest.mock('xrpl', () => ({
-  Wallet: {
-    fromSeed: jest.fn(() => ({
-      classicAddress: 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe',
-      publicKey: 'ED0000000000000000000000000000000000000000000000000000000000000000',
-      sign: jest.fn(() => ({ tx_blob: 'DEADBEEF', hash: 'ABC123HASH' })),
-    })),
-    generate: jest.fn(() => ({
-      classicAddress: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh',
-      publicKey: 'ED1111111111111111111111111111111111111111111111111111111111111111',
-      seed: 'sEdTestSeedValue',
-    })),
-  },
-}));
+jest.mock('xrpl');
+// Adjust this path to the node source file that exports executeAccountOperations.
 
 describe('Account Resource', () => {
-  let mockExecuteFunctions: any;
-  const ADDRESS = 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe';
-  const DEST = 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh';
-
-  const setParams = (params: Record<string, any>) => {
-    mockExecuteFunctions.getNodeParameter.mockImplementation((name: string, _i: number, fallback?: any) =>
-      Object.prototype.hasOwnProperty.call(params, name) ? params[name] : fallback,
-    );
-  };
-
-  const mockRpc = (handlers: Record<string, any>) => {
-    mockExecuteFunctions.helpers.httpRequest.mockImplementation(async (opts: any) => {
-      if (String(opts.url).includes('faucet')) {
-        const f = handlers.faucet;
-        if (f instanceof Error) throw f;
-        return f;
-      }
-      const method = opts.body?.method;
-      const handler = handlers[method];
-      if (handler === undefined) throw new Error('Unexpected method ' + method);
-      if (typeof handler === 'function') return handler(opts.body.params[0]);
-      return { result: handler };
-    });
-  };
-
-  const rpcError = (error: string, message: string) => ({ status: 'error', error, error_message: message });
-
-  beforeEach(() => {
-    mockExecuteFunctions = {
-      getNodeParameter: jest.fn(),
-      getCredentials: jest.fn().mockResolvedValue({ apiKey: 'test-key', baseUrl: 'https://api.example.com' }),
-      getInputData: jest.fn().mockReturnValue([{ json: {} }]),
-      getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
-      continueOnFail: jest.fn().mockReturnValue(false),
-      helpers: { httpRequest: jest.fn(), requestWithAuthentication: jest.fn() },
-    };
-  });
-
-  describe('create', () => {
-    it('funds a newly generated testnet account and hides the seed by default', async () => {
-      setParams({ operation: 'create', network: 'testnet', keyAlgorithm: 'ed25519', includeSecret: false, fundDestination: '', xrpAmount: '100' });
-      mockRpc({ faucet: { account: { classicAddress: DEST, address: DEST, secret: 'sSecret' }, amount: 100, seed: 'sSecret', transactionHash: 'H1' } });
-      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result).toHaveLength(1);
-      expect(result[0].json.address).toBe(ADDRESS);
-      expect(result[0].json.seed).toBeUndefined();
-      expect((result[0].json as any).account.secret).toBeUndefined();
-      const call = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0];
-      expect(call.url).toBe('https://faucet.altnet.rippletest.net/accounts');
-      expect(call.body.destination).toBe(ADDRESS);
-      expect(call.body.xrpAmount).toBe('100');
-    });
-
-    it('generates a mainnet keypair without calling the faucet', async () => {
-      setParams({ operation: 'create', network: 'mainnet', keyAlgorithm: 'ed25519', includeSecret: true });
-      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.funded).toBe(false);
-      expect(result[0].json.seed).toBe('sEdTestSeedValue');
-      expect(mockExecuteFunctions.helpers.httpRequest).not.toHaveBeenCalled();
-    });
-
-    it('throws when the faucet fails', async () => {
-      setParams({ operation: 'create', network: 'devnet', keyAlgorithm: 'ed25519', includeSecret: false });
-      mockRpc({ faucet: new Error('503 Service Unavailable') });
-      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('Faucet request failed');
-    });
-  });
-
-  describe('get', () => {
-    it('returns account info with XRP balance', async () => {
-      setParams({ operation: 'get', account: ADDRESS, ledgerIndex: 'validated', signerLists: true, queue: false, strict: true });
-      mockRpc({ account_info: { account_data: { Account: ADDRESS, Balance: '25000000', Sequence: 5 }, ledger_index: 100, validated: true } });
-      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.balanceXrp).toBe('25');
-      const body = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body;
-      expect(body.method).toBe('account_info');
-      expect(body.params[0]).toMatchObject({ account: ADDRESS, ledger_index: 'validated', signer_lists: true, strict: true });
-    });
-
-    it('throws on JSON-RPC error with HTTP 200', async () => {
-      setParams({ operation: 'get', account: ADDRESS, ledgerIndex: 'validated' });
-      mockRpc({ account_info: rpcError('actNotFound', 'Account not found.') });
-      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('actNotFound');
-    });
-
-    it('returns error item when continueOnFail is enabled', async () => {
-      mockExecuteFunctions.continueOnFail.mockReturnValue(true);
-      setParams({ operation: 'get', account: ADDRESS, ledgerIndex: 'validated' });
-      mockRpc({ account_info: rpcError('actNotFound', 'Account not found.') });
-      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.error).toContain('Account not found');
-    });
-  });
-
-  describe('getObjects', () => {
-    it('paginates with marker and pins ledger index when returnAll', async () => {
-      setParams({ operation: 'getObjects', account: ADDRESS, ledgerIndex: 'validated', objectType: 'offer', returnAll: true });
-      const calls: any[] = [];
-      mockRpc({
-        account_objects: (params: any) => {
-          calls.push({ ...params });
-          if (!params.marker) return { result: { account_objects: [{ index: '1' }, { index: '2' }], marker: 'm1', ledger_index: 500 } };
-          return { result: { account_objects: [{ index: '3' }], ledger_index: 500 } };
-        },
-      });
-      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result).toHaveLength(3);
-      expect(calls[0].type).toBe('offer');
-      expect(calls[1].marker).toBe('m1');
-      expect(calls[1].ledger_index).toBe(500);
-    });
-
-    it('throws on error', async () => {
-      setParams({ operation: 'getObjects', account: ADDRESS, ledgerIndex: 'validated', objectType: 'all', returnAll: false, limit: 10 });
-      mockRpc({ account_objects: rpcError('invalidParams', 'Invalid parameters.') });
-      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('invalidParams');
-    });
-  });
-
-  describe('getCurrencies', () => {
-    it('returns currencies', async () => {
-      setParams({ operation: 'getCurrencies', account: ADDRESS, ledgerIndex: 'validated' });
-      mockRpc({ account_currencies: { receive_currencies: ['USD'], send_currencies: ['EUR'] } });
-      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.receive_currencies).toEqual(['USD']);
-    });
-
-    it('throws on invalid address', async () => {
-      setParams({ operation: 'getCurrencies', account: 'notAnAddress', ledgerIndex: 'validated' });
-      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('not a valid classic XRPL address');
-    });
-  });
-
-  describe('getGatewayBalances', () => {
-    it('sends multiple hot wallets as an array', async () => {
-      setParams({ operation: 'getGatewayBalances', account: ADDRESS, ledgerIndex: 'validated', strict: true, hotwallet: `${DEST}, ${DEST}` });
-      mockRpc({ gateway_balances: { obligations: { USD: '100' } } });
-      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.obligations).toEqual({ USD: '100' });
-      const params = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.params[0];
-      expect(params.hotwallet).toEqual([DEST, DEST]);
-    });
-
-    it('throws on error', async () => {
-      setParams({ operation: 'getGatewayBalances', account: ADDRESS, ledgerIndex: 'validated', hotwallet: '' });
-      mockRpc({ gateway_balances: rpcError('actNotFound', 'Account not found.') });
-      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('actNotFound');
-    });
-  });
-
-  describe('checkRippling', () => {
-    it('calls noripple_check with role', async () => {
-      setParams({ operation: 'checkRippling', account: ADDRESS, ledgerIndex: 'validated', role: 'gateway', includeTransactions: true, problemLimit: 50 });
-      mockRpc({ noripple_check: { problems: ['You should immediately set your default ripple flag'], transactions: [{ TransactionType: 'AccountSet', SetFlag: 8 }] } });
-      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect((result[0].json as any).problems).toHaveLength(1);
-      const params = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.params[0];
-      expect(params).toMatchObject({ role: 'gateway', transactions: true, limit: 50 });
-    });
-
-    it('throws on error', async () => {
-      setParams({ operation: 'checkRippling', account: ADDRESS, ledgerIndex: 'validated', role: 'user' });
-      mockRpc({ noripple_check: rpcError('invalidParams', 'Missing field role.') });
-      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('invalidParams');
-    });
-  });
-
-  describe('update', () => {
-    beforeEach(() => {
-      mockExecuteFunctions.getCredentials.mockResolvedValue({ baseUrl: 'https://api.example.com', seed: 'sEdTestSeed' });
-    });
-
-    it('signs, submits and waits for validation', async () => {
-      setParams({
-        operation: 'update',
-        updateFields: { setFlag: 8, domain: 'Example.com', transferRate: 0.5, tickSize: 5 },
-        memos: { memo: [{ memoType: 'text/plain', memoData: 'hello' }] },
-        waitForValidation: true,
-        transactionOptions: {},
-      });
-      mockRpc({
-        account_info: { account_data: { Sequence: 42, Balance: '50000000' } },
-        fee: { ledger_current_index: 1000, drops: { base_fee: '10', open_ledger_fee: '12' } },
-        submit: { engine_result: 'tesSUCCESS', engine_result_message: 'ok', accepted: true },
-        tx: { validated: true, ledger_index: 1002, meta: { TransactionResult: 'tesSUCCESS' } },
-      });
-      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.status).toBe('success');
-      expect(result[0].json.hash).toBe('HASH123');
-      expect(result[0].json.fee).toBe('12');
-      expect(result[0].json.lastLedgerSequence).toBe(1020);
-      expect(JSON.stringify(result[0].json)).not.toContain('sEdTestSeed');
-    });
-
-    it('throws on tec result after validation', async () => {
-      setParams({ operation: 'update', updateFields: { setFlag: 2 }, waitForValidation: true, transactionOptions: {} });
-      mockRpc({
-        account_info: { account_data: { Sequence: 42 } },
-        fee: { ledger_current_index: 1000, drops: { base_fee: '10', open_ledger_fee: '10' } },
-        submit: { engine_result: 'tecOWNERS', engine_result_message: 'Non-zero owner count.' },
-        tx: { validated: true, ledger_index: 1001, meta: { TransactionResult: 'tecOWNERS' } },
-      });
-      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('tecOWNERS');
-    });
-
-    it('throws when no fields are provided', async () => {
-      setParams({ operation: 'update', updateFields: {}, memos: {}, waitForValidation: false });
-      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('at least one field');
-    });
-  });
-
-  describe('delete', () => {
-    beforeEach(() => {
-      mockExecuteFunctions.getCredentials.mockResolvedValue({ baseUrl: 'https://api.example.com', seed: 'sEdTestSeed' });
-    });
-
-    it('deletes the account with owner-reserve fee', async () => {
-      setParams({ operation: 'delete', destination: DEST, destinationTag: '12345', checkDeletionBlockers: true, waitForValidation: false, transactionOptions: {} });
-      mockRpc({
-        account_objects: { account_objects: [] },
-        account_info: { account_data: { Sequence: 100 } },
-        fee: { ledger_current_index: 5000, drops: { base_fee: '10', open_ledger_fee: '10' } },
-        server_state: { state: { validated_ledger: { reserve_inc: 200000 } } },
-        submit: { engine_result: 'tesSUCCESS', engine_result_message: 'ok' },
-      });
-      const result = await executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.status).toBe('submitted');
-      expect(result[0].json.fee).toBe('200000');
-      expect(result[0].json.feeXrp).toBe('0.2');
-    });
-
-    it('throws when deletion blockers exist', async () => {
-      setParams({ operation: 'delete', destination: DEST, destinationTag: '', checkDeletionBlockers: true, waitForValidation: true });
-      mockRpc({ account_objects: { account_objects: [{ LedgerEntryType: 'RippleState' }] } });
-      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('deletion-blocking objects');
-    });
-
-    it('throws when submit returns tem result', async () => {
-      setParams({ operation: 'delete', destination: DEST, destinationTag: '', checkDeletionBlockers: false, waitForValidation: true, transactionOptions: {} });
-      mockRpc({
-        account_info: { account_data: { Sequence: 100 } },
-        fee: { ledger_current_index: 5000, drops: { base_fee: '10' } },
-        server_state: { state: { validated_ledger: { reserve_inc: 200000 } } },
-        submit: { engine_result: 'temDST_IS_SRC', engine_result_message: 'Destination may not be source.' },
-      });
-      await expect(executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('temDST_IS_SRC');
-    });
-  });
-});
-
-const mockSign = jest.fn();
-
-jest.mock('xrpl', () => ({
-  Wallet: {
-    fromSeed: jest.fn(() => ({
-      classicAddress: 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe',
-      sign: (tx: any) => mockSign(tx),
-    })),
-  },
-}));
-
-describe('Payment Resource', () => {
-  const SENDER = 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe';
-  const DEST = 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh';
-  const HASH = 'E08D6E9754025BA2534A78707605E0601F03ACE063687A0CA1BDDACFCD1698C7';
-  let mockExecuteFunctions: any;
-
-  const setParams = (params: Record<string, any>): void => {
-    mockExecuteFunctions.getNodeParameter.mockImplementation(
-      (name: string, _i: number, fallback?: any) => (name in params ? params[name] : fallback),
-    );
-  };
-
-  const mockRpc = (handlers: Record<string, any>): void => {
-    mockExecuteFunctions.helpers.httpRequest.mockImplementation(async (opts: any) => {
-      const method = opts.body.method;
-      if (!(method in handlers)) throw new Error('Unexpected method ' + method);
-      const handler = handlers[method];
-      return typeof handler === 'function' ? handler(opts.body.params[0]) : handler;
-    });
-  };
-
-  const run = async (): Promise<any[]> =>
-    executePaymentOperations.call(mockExecuteFunctions, [{ json: {} }]);
-
-  beforeEach(() => {
-    mockSign.mockReset();
-    mockSign.mockReturnValue({ tx_blob: '120000228000000024000000056140000000', hash: HASH });
-    mockExecuteFunctions = {
-      getNodeParameter: jest.fn(),
-      getCredentials: jest.fn().mockResolvedValue({ apiKey: 'test-key', baseUrl: 'https://api.example.com' }),
-      getInputData: jest.fn().mockReturnValue([{ json: {} }]),
-      getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
-      continueOnFail: jest.fn().mockReturnValue(false),
-      helpers: { httpRequest: jest.fn(), requestWithAuthentication: jest.fn() },
-    };
-  });
-
-  describe('create', () => {
-    const autofillHandlers = {
-      account_info: { result: { status: 'success', account_data: { Account: SENDER, Sequence: 5 } } },
-      fee: { result: { status: 'success', drops: { base_fee: '10', open_ledger_fee: '12' } } },
-      ledger: { result: { status: 'success', ledger_index: 100, validated: true } },
-    };
-
-    beforeEach(() => {
-      mockExecuteFunctions.getCredentials.mockResolvedValue({ baseUrl: 'https://api.example.com', seed: 'sTestSeedNotReal' });
-      setParams({
-        operation: 'create',
-        destination: DEST,
-        amountType: 'xrp',
-        amount: '1.5',
-        xrpAmountUnit: 'xrp',
-        waitForValidation: true,
-        validationTimeout: 30,
-        additionalFields: { destinationTag: 12 },
-      });
-    });
-
-    it('signs, submits and waits for validation', async () => {
-      mockRpc({
-        ...autofillHandlers,
-        submit: { result: { status: 'success', engine_result: 'tesSUCCESS', engine_result_message: 'ok', accepted: true } },
-        tx: {
-          result: {
-            status: 'success',
-            validated: true,
-            TransactionType: 'Payment',
-            Account: SENDER,
-            Destination: DEST,
-            Amount: '1500000',
-            Fee: '12',
-            hash: HASH,
-            ledger_index: 105,
-            meta: { TransactionResult: 'tesSUCCESS', delivered_amount: '1500000' },
-          },
-        },
-      });
-
-      const result = await run();
-
-      expect(jest.requireMock('xrpl').__sign).toHaveBeenCalledWith(expect.objectContaining({
-        TransactionType: 'Payment',
-        Account: SENDER,
-        Destination: DEST,
-        Amount: '1500000',
-        DestinationTag: 12,
-        Sequence: 5,
-        Fee: '12',
-        LastLedgerSequence: 120,
-      }));
-      expect(mockExecuteFunctions.helpers.httpRequest).toHaveBeenCalledWith(expect.objectContaining({
-        method: 'POST',
-        url: 'https://api.example.com',
-      }));
-      expect(result).toHaveLength(1);
-      expect(result[0].json.status).toBe('success');
-      expect(result[0].json.transactionResult).toBe('tesSUCCESS');
-      expect(result[0].json.deliveredAmount).toBe('1500000');
-      expect(result[0].json.deliveredValue).toBe('1.5');
-      expect(JSON.stringify(result[0].json)).not.toContain('sTestSeedNotReal');
-    });
-
-    it('throws when submit returns a tem* result', async () => {
-      mockRpc({
-        ...autofillHandlers,
-        submit: { result: { status: 'success', engine_result: 'temBAD_AMOUNT', engine_result_message: 'Bad amount' } },
-      });
-      await expect(run()).rejects.toThrow('temBAD_AMOUNT');
-    });
-
-    it('throws on a validated tec* failure', async () => {
-      mockRpc({
-        ...autofillHandlers,
-        submit: { result: { status: 'success', engine_result: 'tesSUCCESS' } },
-        tx: {
-          result: {
-            status: 'success',
-            validated: true,
-            TransactionType: 'Payment',
-            Account: SENDER,
-            Destination: DEST,
-            Amount: '1500000',
-            hash: HASH,
-            meta: { TransactionResult: 'tecNO_DST_INSUF_XRP' },
-          },
-        },
-      });
-      await expect(run()).rejects.toThrow('tecNO_DST_INSUF_XRP');
-    });
-
-    it('returns the error as JSON when continueOnFail is on', async () => {
-      mockExecuteFunctions.continueOnFail.mockReturnValue(true);
-      mockRpc({
-        account_info: { result: { status: 'error', error: 'actNotFound', error_message: 'Account not found.' } },
-      });
-      const result = await run();
-      expect(result[0].json.error).toContain('not activated');
-    });
-
-    it('rejects Send Max on a direct XRP-to-XRP payment', async () => {
-      setParams({
-        operation: 'create',
-        destination: DEST,
-        amountType: 'xrp',
-        amount: '1',
-        xrpAmountUnit: 'xrp',
-        waitForValidation: false,
-        additionalFields: { sendMax: '2 XRP' },
-      });
-      await expect(run()).rejects.toThrow('Send Max');
-    });
-  });
-
-  describe('findPaths', () => {
-    beforeEach(() => {
-      setParams({
-        operation: 'findPaths',
-        sourceAccount: SENDER,
-        destinationAccount: DEST,
-        amountType: 'issued',
-        amount: '10',
-        currency: 'USD',
-        issuer: 'rvYAfWj5gh67oV6fW32ZzP3Aw4Eubs59B',
-        findPathsOptions: { sourceCurrencies: 'XRP' },
-      });
-    });
-
-    it('returns path alternatives', async () => {
-      mockRpc({
-        ripple_path_find: (params: any) => {
-          expect(params.destination_amount).toEqual({ currency: 'USD', issuer: 'rvYAfWj5gh67oV6fW32ZzP3Aw4Eubs59B', value: '10' });
-          expect(params.source_currencies).toEqual([{ currency: 'XRP' }]);
-          return { result: { status: 'success', alternatives: [{ source_amount: '2000000', paths_computed: [] }] } };
-        },
-      });
-      const result = await run();
-      expect(result[0].json.alternativesCount).toBe(1);
-      expect(result[0].json.alternatives[0].source_amount_xrp).toBe('2');
-    });
-
-    it('throws when the server returns an error', async () => {
-      mockRpc({ ripple_path_find: { result: { status: 'error', error: 'srcActNotFound', error_message: 'Source account not found.' } } });
-      await expect(run()).rejects.toThrow('srcActNotFound');
-    });
-  });
-
-  describe('get', () => {
-    beforeEach(() => {
-      setParams({ operation: 'get', transactionHash: HASH, getOptions: {} });
-    });
-
-    it('returns the payment with its delivered amount', async () => {
-      mockRpc({
-        tx: {
-          result: {
-            status: 'success',
-            validated: true,
-            TransactionType: 'Payment',
-            Account: SENDER,
-            Destination: DEST,
-            Amount: { currency: 'USD', issuer: 'rvYAfWj5gh67oV6fW32ZzP3Aw4Eubs59B', value: '100' },
-            Flags: 131072,
-            hash: HASH,
-            date: 0,
-            meta: {
-              TransactionResult: 'tesSUCCESS',
-              delivered_amount: { currency: 'USD', issuer: 'rvYAfWj5gh67oV6fW32ZzP3Aw4Eubs59B', value: '5' },
-            },
-          },
-        },
-      });
-      const result = await run();
-      expect(result[0].json.isPayment).toBe(true);
-      expect(result[0].json.partialPayment).toBe(true);
-      expect(result[0].json.deliveredValue).toBe('5');
-      expect(result[0].json.date).toBe('2000-01-01T00:00:00.000Z');
-    });
-
-    it('throws when the transaction is not found', async () => {
-      mockRpc({ tx: { result: { status: 'error', error: 'txnNotFound', searched_all: false } } });
-      await expect(run()).rejects.toThrow('was not found');
-    });
-
-    it('rejects an invalid hash', async () => {
-      setParams({ operation: 'get', transactionHash: 'abc', getOptions: {} });
-      await expect(run()).rejects.toThrow('64 hexadecimal');
-    });
-  });
-
-  describe('getAll', () => {
-    beforeEach(() => {
-      setParams({ operation: 'getAll', account: SENDER, direction: 'sent', returnAll: true, getAllOptions: {} });
-    });
-
-    it('filters payments by direction', async () => {
-      mockRpc({
-        account_tx: {
-          result: {
-            status: 'success',
-            transactions: [
-              { tx: { TransactionType: 'Payment', Account: SENDER, Destination: DEST, Amount: '100', hash: 'H1' }, meta: { TransactionResult: 'tesSUCCESS', delivered_amount: '100' }, validated: true },
-              { tx: { TransactionType: 'OfferCreate', Account: SENDER, hash: 'H2' }, meta: {}, validated: true },
-              { tx: { TransactionType: 'Payment', Account: DEST, Destination: SENDER, Amount: '200', hash: 'H3' }, meta: { TransactionResult: 'tesSUCCESS', delivered_amount: '200' }, validated: true },
-            ],
-          },
-        },
-      });
-      const result = await run();
-      expect(result).toHaveLength(1);
-      expect(result[0].json.hash).toBe('H1');
-      expect(result[0].json.direction).toBe('sent');
-    });
-
-    it('paginates with a marker when Return All is on', async () => {
-      let call = 0;
-      mockRpc({
-        account_tx: (params: any) => {
-          call++;
-          if (call === 1) {
-            expect(params.marker).toBeUndefined();
-            return { result: { status: 'success', marker: { ledger: 1, seq: 1 }, transactions: [
-              { tx: { TransactionType: 'Payment', Account: SENDER, Destination: DEST, Amount: '1', hash: 'A' }, meta: { delivered_amount: '1' }, validated: true },
-            ] } };
-          }
-          expect(params.marker).toEqual({ ledger: 1, seq: 1 });
-          return { result: { status: 'success', transactions: [
-            { tx: { TransactionType: 'Payment', Account: SENDER, Destination: DEST, Amount: '2', hash: 'B' }, meta: { delivered_amount: '2' }, validated: true },
-          ] } };
-        },
-      });
-      const result = await run();
-      expect(result.map((r: any) => r.json.hash)).toEqual(['A', 'B']);
-    });
-
-    it('throws when the server returns an error', async () => {
-      mockRpc({ account_tx: { result: { status: 'error', error: 'actNotFound', error_message: 'Account not found.' } } });
-      await expect(run()).rejects.toThrow('actNotFound');
-    });
-  });
-
-  describe('checkDepositAuthorized', () => {
-    beforeEach(() => {
-      setParams({ operation: 'checkDepositAuthorized', sourceAccount: SENDER, destinationAccount: DEST, ledgerIndex: 'validated' });
-    });
-
-    it('returns the deposit authorization status', async () => {
-      mockRpc({
-        deposit_authorized: (params: any) => {
-          expect(params.ledger_index).toBe('validated');
-          return { result: { status: 'success', deposit_authorized: true, source_account: SENDER, destination_account: DEST, validated: true } };
-        },
-      });
-      const result = await run();
-      expect(result[0].json.depositAuthorized).toBe(true);
-    });
-
-    it('throws when the destination does not exist', async () => {
-      mockRpc({ deposit_authorized: { result: { status: 'error', error: 'dstActNotFound', error_message: 'Destination account not found.' } } });
-      await expect(run()).rejects.toThrow('dstActNotFound');
-    });
-
-    it('returns the error as JSON when continueOnFail is on', async () => {
-      mockExecuteFunctions.continueOnFail.mockReturnValue(true);
-      mockRpc({ deposit_authorized: { result: { status: 'error', error: 'dstActNotFound' } } });
-      const result = await run();
-      expect(result[0].json.xrplErrorCode).toBe('dstActNotFound');
-    });
-  });
-});
-
-jest.mock('xrpl', () => {
-  const sign = jest.fn().mockReturnValue({ tx_blob: 'DEADBEEF', hash: 'HASH123' });
-  return {
-    Wallet: {
-      fromSeed: jest.fn().mockReturnValue({
-        classicAddress: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh',
-        address: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh',
-        sign,
-      }),
-    },
-    __sign: sign,
-  };
-});
-
-describe('Trust Line Resource', () => {
-  let mockExecuteFunctions: any;
-  const xrplMock: any = jest.requireMock('xrpl');
-  const ISSUER = 'rvYAfWj5gh67oV6fW32ZzP3Aw4Eubs59B';
-  const ACCOUNT = 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh';
-
-  const setParams = (params: Record<string, any>): void => {
-    mockExecuteFunctions.getNodeParameter.mockImplementation(
-      (name: string, _i: number, fallback?: any) => (params[name] !== undefined ? params[name] : fallback),
-    );
-  };
-
-  const accountInfo = (flags: number = 0): any => ({
-    result: { status: 'success', account_data: { Account: ACCOUNT, Sequence: 5, Flags: flags }, ledger_current_index: 100 },
-  });
-  const feeResponse = { result: { status: 'success', drops: { base_fee: '10', open_ledger_fee: '10' } } };
-  const submitOk = {
-    result: { status: 'success', engine_result: 'tesSUCCESS', engine_result_code: 0, engine_result_message: 'The transaction was applied.', tx_json: {} },
-  };
-
-  beforeEach(() => {
-    mockExecuteFunctions = {
-      getNodeParameter: jest.fn(),
-      getCredentials: jest.fn().mockResolvedValue({ apiKey: 'test-key', baseUrl: 'https://api.example.com', seed: 'sEdTESTSEED' }),
-      getInputData: jest.fn().mockReturnValue([{ json: {} }]),
-      getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
-      continueOnFail: jest.fn().mockReturnValue(false),
-      helpers: { httpRequest: jest.fn(), requestWithAuthentication: jest.fn() },
-    };
-    xrplMock.__sign.mockClear();
-  });
-
-  describe('create', () => {
-    it('should sign and submit a TrustSet transaction', async () => {
-      setParams({
-        operation: 'create', currency: 'USD', issuer: ISSUER, limitValue: '1000',
-        waitForValidation: false, additionalFields: { setNoRipple: true },
-      });
-      mockExecuteFunctions.helpers.httpRequest
-        .mockResolvedValueOnce(accountInfo())
-        .mockResolvedValueOnce(feeResponse)
-        .mockResolvedValueOnce(submitOk);
-
-      const result = await executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]);
-
-      expect(result).toHaveLength(1);
-      expect(result[0].json.engineResult).toBe('tesSUCCESS');
-      expect(result[0].json.hash).toBe('HASH123');
-      const signedTx = xrplMock.__sign.mock.calls[0][0];
-      expect(signedTx.TransactionType).toBe('TrustSet');
-      expect(signedTx.LimitAmount).toEqual({ currency: 'USD', issuer: ISSUER, value: '1000' });
-      expect(signedTx.Flags).toBe(0x00020000);
-      expect(signedTx.Sequence).toBe(5);
-      expect(signedTx.LastLedgerSequence).toBe(120);
-      const submitCall = mockExecuteFunctions.helpers.httpRequest.mock.calls[2][0];
-      expect(submitCall.body).toEqual({ method: 'submit', params: [{ tx_blob: 'DEADBEEF' }] });
-    });
-
-    it('should wait for validation and return the final result', async () => {
-      setParams({ operation: 'create', currency: 'SOLO', issuer: ISSUER, limitValue: '50', waitForValidation: true });
-      mockExecuteFunctions.helpers.httpRequest
-        .mockResolvedValueOnce(accountInfo())
-        .mockResolvedValueOnce(feeResponse)
-        .mockResolvedValueOnce(submitOk)
-        .mockResolvedValueOnce({ result: { status: 'success', validated: true, ledger_index: 105, meta: { TransactionResult: 'tesSUCCESS' } } });
-
-      const result = await executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.validated).toBe(true);
-      expect(result[0].json.transactionResult).toBe('tesSUCCESS');
-      expect(result[0].json.currency).toBe('534F4C4F00000000000000000000000000000000');
-      expect(result[0].json.currency_readable).toBe('SOLO');
-    });
-
-    it('should throw when the server returns an error in the body', async () => {
-      setParams({ operation: 'create', currency: 'USD', issuer: ISSUER, limitValue: '1000', waitForValidation: false });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({
-        result: { status: 'error', error: 'actNotFound', error_message: 'Account not found.' },
-      });
-      await expect(executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('actNotFound');
-    });
-
-    it('should reject XRP as a currency and support continueOnFail', async () => {
-      setParams({ operation: 'create', currency: 'XRP', issuer: ISSUER, limitValue: '1000', waitForValidation: false });
-      mockExecuteFunctions.continueOnFail.mockReturnValue(true);
-      const result = await executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.error).toContain('XRP');
-      expect(mockExecuteFunctions.helpers.httpRequest).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('getAll', () => {
-    it('should list trust lines as separate items', async () => {
-      setParams({ operation: 'getAll', account: ACCOUNT, returnAll: false, limit: 50, additionalFields: {} });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({
-        result: {
-          status: 'success', account: ACCOUNT, ledger_index: 500, validated: true,
-          lines: [
-            { account: ISSUER, currency: 'USD', balance: '10', limit: '100', limit_peer: '0', no_ripple: true },
-            { account: ISSUER, currency: '534F4C4F00000000000000000000000000000000', balance: '0', limit: '5', limit_peer: '0' },
-          ],
-        },
-      });
-      const result = await executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result).toHaveLength(2);
-      expect(result[1].json.currency_readable).toBe('SOLO');
-      const body = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body;
-      expect(body.method).toBe('account_lines');
-      expect(body.params[0].ledger_index).toBe('validated');
-    });
-
-    it('should paginate with marker when returnAll is true', async () => {
-      setParams({ operation: 'getAll', account: ACCOUNT, returnAll: true, additionalFields: {} });
-      mockExecuteFunctions.helpers.httpRequest
-        .mockResolvedValueOnce({ result: { status: 'success', ledger_index: 500, lines: [{ currency: 'USD', balance: '1' }], marker: 'M1' } })
-        .mockResolvedValueOnce({ result: { status: 'success', ledger_index: 500, lines: [{ currency: 'EUR', balance: '2' }] } });
-      const result = await executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result).toHaveLength(2);
-      const secondBody = mockExecuteFunctions.helpers.httpRequest.mock.calls[1][0].body;
-      expect(secondBody.params[0].marker).toBe('M1');
-      expect(secondBody.params[0].ledger_index).toBe(500);
-    });
-
-    it('should throw on actNotFound', async () => {
-      setParams({ operation: 'getAll', account: ACCOUNT, returnAll: false, limit: 10, additionalFields: {} });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({
-        result: { status: 'error', error: 'actNotFound', error_message: 'Account not found.' },
-      });
-      await expect(executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('actNotFound');
-    });
-  });
-
-  describe('get', () => {
-    it('should return the RippleState entry', async () => {
-      setParams({ operation: 'get', account1: ACCOUNT, account2: ISSUER, currency: 'USD', ledgerIndex: 'validated' });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({
-        result: {
-          status: 'success', index: 'ABC', ledger_index: 10, validated: true,
-          node: {
-            LedgerEntryType: 'RippleState',
-            Balance: { currency: 'USD', issuer: 'rrrrrrrrrrrrrrrrrrrrBZbvji', value: '-25' },
-            LowLimit: { currency: 'USD', issuer: ISSUER, value: '0' },
-            HighLimit: { currency: 'USD', issuer: ACCOUNT, value: '100' },
-          },
-        },
-      });
-      const result = await executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.index).toBe('ABC');
-      expect(result[0].json.account1Balance).toBe('25');
-      expect(result[0].json.account1Limit).toBe('100');
-      const body = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body;
-      expect(body.method).toBe('ledger_entry');
-      expect(body.params[0].ripple_state).toEqual({ accounts: [ACCOUNT, ISSUER], currency: 'USD' });
-    });
-
-    it('should throw on entryNotFound', async () => {
-      setParams({ operation: 'get', account1: ACCOUNT, account2: ISSUER, currency: 'USD', ledgerIndex: 'validated' });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({
-        result: { status: 'error', error: 'entryNotFound' },
-      });
-      await expect(executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('entryNotFound');
-    });
-  });
-
-  describe('update', () => {
-    it('should submit TrustSet with selected flags', async () => {
-      setParams({
-        operation: 'update', currency: 'USD', issuer: ISSUER, limitValue: '2000',
-        flags: ['setNoRipple', 'setFreeze'], waitForValidation: false, additionalFields: { qualityIn: 0.99 },
-      });
-      mockExecuteFunctions.helpers.httpRequest
-        .mockResolvedValueOnce(accountInfo())
-        .mockResolvedValueOnce(feeResponse)
-        .mockResolvedValueOnce(submitOk);
-      const result = await executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.engineResult).toBe('tesSUCCESS');
-      const signedTx = xrplMock.__sign.mock.calls[0][0];
-      expect(signedTx.Flags).toBe(0x00020000 | 0x00100000);
-      expect(signedTx.QualityIn).toBe(990000000);
-      expect(signedTx.LimitAmount.value).toBe('2000');
-    });
-
-    it('should read the current limit when the limit is empty', async () => {
-      setParams({ operation: 'update', currency: 'USD', issuer: ISSUER, limitValue: '', flags: ['clearNoRipple'], waitForValidation: false });
-      mockExecuteFunctions.helpers.httpRequest
-        .mockResolvedValueOnce({ result: { status: 'success', ledger_index: 1, lines: [{ account: ISSUER, currency: 'USD', limit: '750', balance: '0' }] } })
-        .mockResolvedValueOnce(accountInfo())
-        .mockResolvedValueOnce(feeResponse)
-        .mockResolvedValueOnce(submitOk);
-      await executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(xrplMock.__sign.mock.calls[0][0].LimitAmount.value).toBe('750');
-    });
-
-    it('should throw on conflicting flags', async () => {
-      setParams({
-        operation: 'update', currency: 'USD', issuer: ISSUER, limitValue: '10',
-        flags: ['setNoRipple', 'clearNoRipple'], waitForValidation: false,
-      });
-      await expect(executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('No Ripple');
-      expect(mockExecuteFunctions.helpers.httpRequest).not.toHaveBeenCalled();
-    });
-
-    it('should throw when the submit result is a tem failure', async () => {
-      setParams({ operation: 'update', currency: 'USD', issuer: ISSUER, limitValue: '10', flags: [], waitForValidation: false });
-      mockExecuteFunctions.helpers.httpRequest
-        .mockResolvedValueOnce(accountInfo())
-        .mockResolvedValueOnce(feeResponse)
-        .mockResolvedValueOnce({ result: { status: 'success', engine_result: 'temBAD_LIMIT', engine_result_message: 'Limits must be non-negative.' } });
-      await expect(executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('temBAD_LIMIT');
-    });
-  });
-
-  describe('delete', () => {
-    it('should set limit to 0 and reset No Ripple to the default', async () => {
-      setParams({ operation: 'delete', currency: 'USD', issuer: ISSUER, waitForValidation: false, deleteOptions: {} });
-      mockExecuteFunctions.helpers.httpRequest
-        .mockResolvedValueOnce({
-          result: { status: 'success', ledger_index: 1, lines: [{ account: ISSUER, currency: 'USD', balance: '0', limit: '100', no_ripple: false, quality_in: 0, quality_out: 0 }] },
-        })
-        .mockResolvedValueOnce(accountInfo(0))
-        .mockResolvedValueOnce(feeResponse)
-        .mockResolvedValueOnce(submitOk);
-      const result = await executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.engineResult).toBe('tesSUCCESS');
-      const signedTx = xrplMock.__sign.mock.calls[0][0];
-      expect(signedTx.LimitAmount).toEqual({ currency: 'USD', issuer: ISSUER, value: '0' });
-      expect(signedTx.Flags).toBe(0x00020000);
-    });
-
-    it('should throw when the balance is not zero', async () => {
-      setParams({ operation: 'delete', currency: 'USD', issuer: ISSUER, waitForValidation: false, deleteOptions: {} });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({
-        result: { status: 'success', ledger_index: 1, lines: [{ account: ISSUER, currency: 'USD', balance: '5', limit: '100' }] },
-      });
-      await expect(executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('balance');
-      expect(xrplMock.__sign).not.toHaveBeenCalled();
-    });
-
-    it('should throw when the transaction fails with a tec result', async () => {
-      setParams({ operation: 'delete', currency: 'USD', issuer: ISSUER, waitForValidation: true, deleteOptions: { checkBalance: false, resetToDefault: false } });
-      mockExecuteFunctions.helpers.httpRequest
-        .mockResolvedValueOnce(accountInfo())
-        .mockResolvedValueOnce(feeResponse)
-        .mockResolvedValueOnce(submitOk)
-        .mockResolvedValueOnce({ result: { status: 'success', validated: true, ledger_index: 101, meta: { TransactionResult: 'tecNO_LINE_REDUNDANT' } } });
-      await expect(executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('tecNO_LINE_REDUNDANT');
-    });
-  });
-});
-
-// executeOfferOperations must be in scope (e.g. import { executeOfferOperations } from '../nodes/Xrpl/Xrpl.node';)
-
-describe('Offer Resource', () => {
-  // Well-known genesis test seed ("masterpassphrase") — safe to use offline for signing tests only
-  const TEST_SEED = 'snoPBrXtMeMyMHUVTgbuqAfg1SUTb';
-  const TEST_ADDRESS = 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe';
-  const ISSUER = 'rvYAfWj5gh67oV6fW32ZzP3Aw4Eubs59B';
-  const HASH = 'A'.repeat(64);
-
-  let mockExecuteFunctions: any;
-
-  const setParams = (params: Record<string, any>): void => {
-    mockExecuteFunctions.getNodeParameter.mockImplementation((name: string, _i: number, fallback?: any) =>
-      name in params ? params[name] : fallback,
-    );
-  };
-
-  const mockRpc = (handlers: Record<string, any>): void => {
-    mockExecuteFunctions.helpers.httpRequest.mockImplementation(async (opts: any) => {
-      const method = opts.body.method;
-      const handler = handlers[method];
-      if (handler === undefined) throw new Error('Unexpected method ' + method);
-      return { result: typeof handler === 'function' ? handler(opts.body.params[0]) : handler };
-    });
-  };
-
-  const txHandlers = (overrides: Record<string, any> = {}): Record<string, any> => ({
-    server_info: { status: 'success', info: { validated_ledger: { seq: 1000 } } },
-    account_info: { status: 'success', account_data: { Account: TEST_ADDRESS, Sequence: 5 } },
-    fee: { status: 'success', drops: { base_fee: '10', open_ledger_fee: '12', minimum_fee: '10' } },
-    submit: {
-      status: 'success',
-      engine_result: 'tesSUCCESS',
-      engine_result_code: 0,
-      engine_result_message: 'The transaction was applied.',
-      tx_json: { hash: HASH },
-    },
-    tx: {
-      status: 'success',
-      validated: true,
-      ledger_index: 1002,
-      hash: HASH,
-      meta: {
-        TransactionResult: 'tesSUCCESS',
-        AffectedNodes: [
-          {
-            CreatedNode: {
-              LedgerEntryType: 'Offer',
-              LedgerIndex: 'B'.repeat(64),
-              NewFields: { Account: TEST_ADDRESS, Sequence: 5, TakerGets: '1000000' },
-            },
-          },
-          {
-            DeletedNode: {
-              LedgerEntryType: 'Offer',
-              LedgerIndex: 'C'.repeat(64),
-              FinalFields: { Account: TEST_ADDRESS, Sequence: 3 },
-            },
-          },
-        ],
-      },
-    },
-    ...overrides,
-  });
-
-  const amountParams = {
-    takerGetsType: 'xrp',
-    takerGetsValue: '1',
-    takerGetsXrpUnit: 'xrp',
-    takerPaysType: 'issued',
-    takerPaysValue: '0.5',
-    takerPaysCurrency: 'USD',
-    takerPaysIssuer: ISSUER,
-  };
-
-  beforeEach(() => {
-    mockExecuteFunctions = {
-      getNodeParameter: jest.fn(),
-      getCredentials: jest.fn().mockResolvedValue({ apiKey: 'test-key', baseUrl: 'https://api.example.com' }),
-      getInputData: jest.fn().mockReturnValue([{ json: {} }]),
-      getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
-      continueOnFail: jest.fn().mockReturnValue(false),
-      helpers: { httpRequest: jest.fn(), requestWithAuthentication: jest.fn() },
-    };
-  });
-
-  const withSeed = (): void => {
-    mockExecuteFunctions.getCredentials.mockResolvedValue({
-      apiKey: 'test-key',
-      baseUrl: 'https://api.example.com',
-      seed: TEST_SEED,
-    });
-  };
-
-  describe('create', () => {
-    it('signs, submits and waits for validation', async () => {
-      withSeed();
-      setParams({ operation: 'create', ...amountParams, createOptions: { sell: true }, waitForValidation: true });
-      mockRpc(txHandlers());
-      const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result).toHaveLength(1);
-      expect(result[0].json.hash).toBe(HASH);
-      expect(result[0].json.validated).toBe(true);
-      expect(result[0].json.transactionResult).toBe('tesSUCCESS');
-      expect(result[0].json.offerCreated).toBe(true);
-      expect(result[0].json.offerSequence).toBe(5);
-      expect(result[0].json.lastLedgerSequence).toBe(1020);
-      expect(result[0].json.fee).toBe('12');
-      const submitCall = mockExecuteFunctions.helpers.httpRequest.mock.calls.find(
-        (c: any[]) => c[0].body.method === 'submit',
-      );
-      expect(typeof submitCall[0].body.params[0].tx_blob).toBe('string');
-      expect(submitCall[0].url).toBe('https://api.example.com');
-      expect(JSON.stringify(result)).not.toContain(TEST_SEED);
-    });
-
-    it('throws when submit returns a tem* result', async () => {
-      withSeed();
-      setParams({ operation: 'create', ...amountParams, waitForValidation: true });
-      mockRpc(
-        txHandlers({
-          submit: {
-            status: 'success',
-            engine_result: 'temBAD_OFFER',
-            engine_result_message: 'Malformed: Bad offer.',
-            tx_json: { hash: HASH },
-          },
-        }),
-      );
-      await expect(executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(
-        /temBAD_OFFER/,
-      );
-    });
-
-    it('throws when the validated result is tec*', async () => {
-      withSeed();
-      setParams({ operation: 'create', ...amountParams, waitForValidation: true });
-      mockRpc(
-        txHandlers({
-          tx: { status: 'success', validated: true, ledger_index: 1002, meta: { TransactionResult: 'tecUNFUNDED_OFFER' } },
-        }),
-      );
-      await expect(executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(
-        /tecUNFUNDED_OFFER/,
-      );
-    });
-
-    it('returns error item with continueOnFail', async () => {
-      withSeed();
-      mockExecuteFunctions.continueOnFail.mockReturnValue(true);
-      setParams({ operation: 'create', ...amountParams, waitForValidation: true });
-      mockRpc(
-        txHandlers({
-          account_info: { status: 'error', error: 'actNotFound', error_message: 'Account not found.' },
-        }),
-      );
-      const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.error).toMatch(/not found/);
-    });
-
-    it('rejects XRP-for-XRP offers', async () => {
-      withSeed();
-      setParams({
-        operation: 'create',
-        ...amountParams,
-        takerPaysType: 'xrp',
-        takerPaysValue: '2',
-        takerPaysXrpUnit: 'xrp',
-      });
-      mockRpc(txHandlers());
-      await expect(executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(
-        /XRP for XRP/,
-      );
-    });
-
-    it('returns preliminary result when not waiting for validation', async () => {
-      withSeed();
-      setParams({ operation: 'create', ...amountParams, waitForValidation: false });
-      mockRpc(txHandlers({ tx: undefined }));
-      const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.status).toBe('submitted');
-      expect(result[0].json.validated).toBe(false);
-    });
-  });
-
-  describe('update', () => {
-    it('replaces an offer atomically', async () => {
-      withSeed();
-      setParams({
-        operation: 'update',
-        ...amountParams,
-        offerSequence: 3,
-        updateOptions: { flags: ['passive'] },
-        waitForValidation: true,
-      });
-      mockRpc(txHandlers());
-      const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.replacedOfferSequence).toBe(3);
-      expect(result[0].json.offerCancelled).toBe(true);
-      expect(result[0].json.offerCreated).toBe(true);
-    });
-
-    it('rejects an invalid offer sequence', async () => {
-      withSeed();
-      setParams({ operation: 'update', ...amountParams, offerSequence: 0 });
-      mockRpc(txHandlers());
-      await expect(executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(
-        /Offer Sequence/,
-      );
-    });
-  });
-
-  describe('delete', () => {
-    it('cancels an offer', async () => {
-      withSeed();
-      setParams({ operation: 'delete', offerSequence: 3, waitForValidation: true });
-      mockRpc(txHandlers());
-      const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.transactionType).toBe('OfferCancel');
-      expect(result[0].json.offerCancelled).toBe(true);
-    });
-
-    it('throws when the seed is missing', async () => {
-      setParams({ operation: 'delete', offerSequence: 3, waitForValidation: true });
-      mockRpc(txHandlers());
-      await expect(executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/seed/);
-    });
-  });
-
-  describe('get', () => {
-    it('gets an offer by owner and sequence', async () => {
-      setParams({ operation: 'get', lookupBy: 'ownerAndSequence', account: TEST_ADDRESS, seq: 5, ledgerIndex: 'validated' });
-      mockRpc({
-        ledger_entry: (params: any) => {
-          expect(params.offer).toEqual({ account: TEST_ADDRESS, seq: 5 });
-          return {
-            status: 'success',
-            index: 'B'.repeat(64),
-            ledger_index: 1000,
-            validated: true,
-            node: { LedgerEntryType: 'Offer', Account: TEST_ADDRESS, Sequence: 5, Expiration: 0 },
-          };
-        },
-      });
-      const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.LedgerEntryType).toBe('Offer');
-      expect(result[0].json.expiration_iso).toBe('2000-01-01T00:00:00.000Z');
-    });
-
-    it('surfaces entryNotFound errors returned with HTTP 200', async () => {
-      setParams({ operation: 'get', lookupBy: 'ledgerObjectId', index: 'B'.repeat(64), ledgerIndex: 'validated' });
-      mockRpc({ ledger_entry: { status: 'error', error: 'entryNotFound', error_message: 'Entry not found.' } });
-      await expect(executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(
-        /entryNotFound/,
-      );
-    });
-  });
-
-  describe('getAll', () => {
-    it('paginates with marker and pins the ledger index', async () => {
-      setParams({ operation: 'getAll', account: TEST_ADDRESS, returnAll: true, ledgerIndex: 'validated', getAllOptions: {} });
-      let call = 0;
-      mockRpc({
-        account_offers: (params: any) => {
-          call++;
-          if (call === 1) {
-            expect(params.ledger_index).toBe('validated');
-            return { status: 'success', account: TEST_ADDRESS, ledger_index: 500, validated: true, offers: [{ seq: 1 }, { seq: 2 }], marker: 'M1' };
-          }
-          expect(params.ledger_index).toBe(500);
-          expect(params.marker).toBe('M1');
-          expect(params.limit).toBe(400);
-          return { status: 'success', account: TEST_ADDRESS, ledger_index: 500, validated: true, offers: [{ seq: 3, expiration: 100 }] };
-        },
-      });
-      const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result).toHaveLength(3);
-      expect(result[2].json.seq).toBe(3);
-      expect(result[2].json.expiration_iso).toBe('2000-01-01T00:01:40.000Z');
-    });
-
-    it('throws on actNotFound', async () => {
-      setParams({ operation: 'getAll', account: TEST_ADDRESS, returnAll: false, limit: 10, getAllOptions: {} });
-      mockRpc({ account_offers: { status: 'error', error: 'actNotFound', error_message: 'Account not found.' } });
-      await expect(executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/actNotFound/);
-    });
-  });
-
-  describe('getOrderBook', () => {
-    it('builds the book request and converts long currency names to hex', async () => {
-      setParams({
-        operation: 'getOrderBook',
-        bookGetsCurrency: 'XRP',
-        bookGetsIssuer: '',
-        bookPaysCurrency: 'SOLOCOIN',
-        bookPaysIssuer: ISSUER,
-        ledgerIndex: 'validated',
-        limit: 20,
-        orderBookOptions: {},
-      });
-      mockRpc({
-        book_offers: (params: any) => {
-          expect(params.taker_gets).toEqual({ currency: 'XRP' });
-          expect(params.taker_pays.currency).toBe('534F4C4F434F494E000000000000000000000000');
-          expect(params.taker_pays.issuer).toBe(ISSUER);
-          return { status: 'success', ledger_index: 900, validated: true, offers: [{ quality: '2', owner_funds: '100' }] };
-        },
-      });
-      const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.count).toBe(1);
-      expect(result[0].json.offers[0].quality).toBe('2');
-    });
-
-    it('throws on server error', async () => {
-      setParams({
-        operation: 'getOrderBook',
-        bookGetsCurrency: 'USD',
-        bookGetsIssuer: ISSUER,
-        bookPaysCurrency: 'XRP',
-        bookPaysIssuer: '',
-        limit: 20,
-        orderBookOptions: {},
-      });
-      mockRpc({ book_offers: { status: 'error', error: 'srcCurMalformed', error_message: 'Malformed currency.' } });
-      await expect(executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(
-        /srcCurMalformed/,
-      );
-    });
-  });
-
-  describe('getBookChanges', () => {
-    it('returns book changes for a ledger', async () => {
-      setParams({ operation: 'getBookChanges', ledgerSpecifier: 'index', ledgerIndex: '88530953' });
-      mockRpc({
-        book_changes: (params: any) => {
-          expect(params.ledger_index).toBe(88530953);
-          return { status: 'success', type: 'bookChanges', ledger_index: 88530953, ledger_time: 0, validated: true, changes: [{ open: '1' }] };
-        },
-      });
-      const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.changes).toHaveLength(1);
-      expect(result[0].json.ledger_time_iso).toBe('2000-01-01T00:00:00.000Z');
-      expect(result[0].json.status).toBeUndefined();
-    });
-
-    it('throws on lgrNotFound', async () => {
-      setParams({ operation: 'getBookChanges', ledgerSpecifier: 'hash', ledgerHash: 'D'.repeat(64) });
-      mockRpc({ book_changes: { status: 'error', error: 'lgrNotFound', error_message: 'ledgerNotFound' } });
-      await expect(executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/lgrNotFound/);
-    });
-  });
-});
-
-jest.mock('xrpl', () => {
-  const mockSign = jest.fn((_tx: any) => ({ tx_blob: 'DEADBEEF', hash: 'A'.repeat(64) }));
-  return {
-    __mockSign: mockSign,
-    Wallet: {
-      fromSeed: jest.fn(() => ({
-        classicAddress: 'rTestAccount1111111111111111111',
-        address: 'rTestAccount1111111111111111111',
-        sign: mockSign,
-      })),
-    },
-  };
-});
-
-describe('NFToken Resource', () => {
-  let mockExecuteFunctions: any;
-  const NFT_ID = '000800006203F49C21D5D6E022CB16DE3538F248662FC73C29ABA6A90000002B';
-  const OFFER_ID = 'B'.repeat(64);
-  const OFFER_ID_2 = 'C'.repeat(64);
-
-  const xrplMock: any = jest.requireMock('xrpl');
-
-  const setParams = (params: Record<string, any>) => {
-    mockExecuteFunctions.getNodeParameter.mockImplementation(
-      (name: string, _i: number, fallback?: any) => (params[name] !== undefined ? params[name] : fallback),
-    );
-  };
-
-  const route = (handlers: Record<string, any>) => {
-    mockExecuteFunctions.helpers.httpRequest.mockImplementation(async (opts: any) => {
-      const method = opts.body.method;
-      const handler = handlers[method];
-      if (handler === undefined) throw new Error('Unexpected method ' + method);
-      return typeof handler === 'function' ? handler(opts.body.params[0]) : handler;
-    });
-  };
-
-  const writeHandlers = (overrides: Record<string, any> = {}) => ({
-    account_info: { result: { status: 'success', account_data: { Sequence: 5 } } },
-    fee: { result: { status: 'success', drops: { base_fee: '10', open_ledger_fee: '12', minimum_fee: '10' } } },
-    ledger: { result: { status: 'success', ledger_index: 100, validated: true } },
-    submit: { result: { status: 'success', engine_result: 'tesSUCCESS', engine_result_message: 'The transaction was applied.' } },
-    tx: {
-      result: {
-        status: 'success',
-        validated: true,
-        ledger_index: 101,
-        hash: 'A'.repeat(64),
-        meta: { TransactionResult: 'tesSUCCESS', nftoken_id: NFT_ID, offer_id: OFFER_ID },
-      },
-    },
-    ...overrides,
-  });
-
-  const run = () => executeNFTokenOperations.call(mockExecuteFunctions, [{ json: {} }]);
-
-  beforeEach(() => {
-    mockExecuteFunctions = {
-      getNodeParameter: jest.fn(),
-      getCredentials: jest.fn().mockResolvedValue({ apiKey: 'test-key', baseUrl: 'https://api.example.com', seed: 'sTestSeedValue' }),
-      getInputData: jest.fn().mockReturnValue([{ json: {} }]),
-      getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
-      continueOnFail: jest.fn().mockReturnValue(false),
-      helpers: { httpRequest: jest.fn(), requestWithAuthentication: jest.fn() },
-    };
-    xrplMock.__mockSign.mockClear();
-  });
-
-  describe('create (Mint)', () => {
-    it('mints an NFT with flags, hex URI and returns the NFTokenID', async () => {
-      setParams({
-        operation: 'create', nfTokenTaxon: 7, uri: 'ipfs://abc', uriFormat: 'text', transferFee: 500,
-        burnable: true, onlyXrp: false, transferable: true, mutable: true, amountType: 'xrp', amountValue: '1.5',
-        additionalFields: {}, waitForValidation: true, transactionOptions: {},
-      });
-      route(writeHandlers());
-      const result = await run();
-      expect(result[0].json.nftokenId).toBe(NFT_ID);
-      expect(result[0].json.transactionResult).toBe('tesSUCCESS');
-      const signed = xrplMock.__mockSign.mock.calls[0][0];
-      expect(signed.TransactionType).toBe('NFTokenMint');
-      expect(signed.Flags).toBe(0x01 | 0x08 | 0x10);
-      expect(signed.URI).toBe(Buffer.from('ipfs://abc').toString('hex').toUpperCase());
-      expect(signed.Amount).toBe('1500000');
-      expect(signed.Sequence).toBe(5);
-      expect(signed.Fee).toBe('12');
-      expect(signed.LastLedgerSequence).toBe(120);
-      expect(JSON.stringify(result[0].json)).not.toContain('sTestSeedValue');
-    });
-
-    it('fails when transfer fee is set on a non-transferable NFT', async () => {
-      setParams({ operation: 'create', nfTokenTaxon: 0, transferFee: 100, transferable: false, amountType: 'none', additionalFields: {} });
-      route(writeHandlers());
-      await expect(run()).rejects.toThrow('Transferable');
-    });
-  });
-
-  describe('get', () => {
-    it('returns nft_info', async () => {
-      setParams({ operation: 'get', nfTokenId: NFT_ID, ledgerIndex: 'validated' });
-      route({ nft_info: { result: { status: 'success', nft_id: NFT_ID, owner: 'rOwner', is_burned: false } } });
-      const result = await run();
-      expect(result[0].json.owner).toBe('rOwner');
-      const body = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body;
-      expect(body).toEqual({ method: 'nft_info', params: [{ nft_id: NFT_ID, ledger_index: 'validated' }] });
-    });
-
-    it('reports Clio-only hint on unknownCmd', async () => {
-      setParams({ operation: 'get', nfTokenId: NFT_ID, ledgerIndex: 'validated' });
-      route({ nft_info: { result: { status: 'error', error: 'unknownCmd', error_message: 'Unknown method.' } } });
-      await expect(run()).rejects.toThrow('unknownCmd');
-    });
-  });
-
-  describe('getAll', () => {
-    it('paginates with marker and pins the ledger index', async () => {
-      setParams({ operation: 'getAll', account: 'rAcct', ledgerIndex: 'validated', returnAll: true });
-      let call = 0;
-      route({
-        account_nfts: (params: any) => {
-          call++;
-          if (call === 1) {
-            expect(params.marker).toBeUndefined();
-            return { result: { status: 'success', ledger_index: 500, account_nfts: [{ NFTokenID: '1' }], marker: 'm1' } };
-          }
-          expect(params.marker).toBe('m1');
-          expect(params.ledger_index).toBe(500);
-          return { result: { status: 'success', ledger_index: 500, account_nfts: [{ NFTokenID: '2' }] } };
-        },
-      });
-      const result = await run();
-      expect(result.map((r: any) => r.json.NFTokenID)).toEqual(['1', '2']);
-    });
-
-    it('returns error item when continueOnFail is enabled', async () => {
-      mockExecuteFunctions.continueOnFail.mockReturnValue(true);
-      setParams({ operation: 'getAll', account: 'rMissing', ledgerIndex: 'validated', returnAll: false, limit: 10 });
-      route({ account_nfts: { result: { status: 'error', error: 'actNotFound', error_message: 'Account not found.' } } });
-      const result = await run();
-      expect(result[0].json.error).toContain('actNotFound');
-    });
-  });
-
-  describe('getByIssuer', () => {
-    it('passes taxon filter and returns single page', async () => {
-      setParams({ operation: 'getByIssuer', issuer: 'rIssuer', ledgerIndex: 'validated', filters: { nftTaxon: 3 }, returnAll: false, limit: 20, marker: '' });
-      route({ nfts_by_issuer: (p: any) => ({ result: { status: 'success', issuer: p.issuer, nft_taxon: p.nft_taxon, nfts: [{ nft_id: NFT_ID }] } }) });
-      const result = await run();
-      expect(result[0].json.nft_taxon).toBe(3);
-      expect(result[0].json.nfts).toHaveLength(1);
-    });
-
-    it('throws on server error', async () => {
-      setParams({ operation: 'getByIssuer', issuer: 'rIssuer', ledgerIndex: 'validated', filters: {}, returnAll: false, limit: 20 });
-      route({ nfts_by_issuer: { result: { status: 'error', error: 'invalidParams', error_message: 'bad issuer' } } });
-      await expect(run()).rejects.toThrow('invalidParams');
-    });
-  });
-
-  describe('getHistory', () => {
-    it('returns transactions as separate items with returnAll', async () => {
-      setParams({ operation: 'getHistory', nfTokenId: NFT_ID, historyOptions: { forward: true }, returnAll: true });
-      route({ nft_history: { result: { status: 'success', transactions: [{ tx: { hash: 'h1' } }, { tx: { hash: 'h2' } }] } } });
-      const result = await run();
-      expect(result).toHaveLength(2);
-      const params = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.params[0];
-      expect(params).toMatchObject({ nft_id: NFT_ID, ledger_index_min: -1, ledger_index_max: -1, forward: true });
-    });
-
-    it('rejects an invalid NFT ID', async () => {
-      setParams({ operation: 'getHistory', nfTokenId: 'not-an-id', historyOptions: {}, returnAll: false });
-      await expect(run()).rejects.toThrow('64-character');
-    });
-  });
-
-  describe('update', () => {
-    it('submits NFTokenModify', async () => {
-      setParams({ operation: 'update', nfTokenId: NFT_ID, uri: 'ABCD', uriFormat: 'hex', additionalFields: { owner: 'rOwner' }, waitForValidation: true, transactionOptions: {} });
-      route(writeHandlers());
-      const result = await run();
-      const signed = xrplMock.__mockSign.mock.calls[0][0];
-      expect(signed).toMatchObject({ TransactionType: 'NFTokenModify', NFTokenID: NFT_ID, URI: 'ABCD', Owner: 'rOwner' });
-      expect(result[0].json.validated).toBe(true);
-    });
-
-    it('fails on tem result (not applied)', async () => {
-      setParams({ operation: 'update', nfTokenId: NFT_ID, uri: '', additionalFields: {}, waitForValidation: true, transactionOptions: {} });
-      route(writeHandlers({ submit: { result: { status: 'success', engine_result: 'temDISABLED', engine_result_message: 'Amendment disabled' } } }));
-      await expect(run()).rejects.toThrow('temDISABLED');
-    });
-  });
-
-  describe('delete (Burn)', () => {
-    it('submits NFTokenBurn without waiting for validation', async () => {
-      setParams({ operation: 'delete', nfTokenId: NFT_ID, additionalFields: {}, waitForValidation: false, transactionOptions: {} });
-      route(writeHandlers());
-      const result = await run();
-      expect(result[0].json.preliminary).toBe(true);
-      expect(result[0].json.engineResult).toBe('tesSUCCESS');
-      const methods = mockExecuteFunctions.helpers.httpRequest.mock.calls.map((c: any) => c[0].body.method);
-      expect(methods).not.toContain('tx');
-    });
-
-    it('fails on tec final result', async () => {
-      setParams({ operation: 'delete', nfTokenId: NFT_ID, additionalFields: {}, waitForValidation: true, transactionOptions: {} });
-      route(writeHandlers({ tx: { result: { status: 'success', validated: true, ledger_index: 101, meta: { TransactionResult: 'tecNO_PERMISSION' } } } }));
-      await expect(run()).rejects.toThrow('tecNO_PERMISSION');
-    });
-  });
-
-  describe('createOffer', () => {
-    it('creates a buy offer with issued currency amount and hex currency conversion', async () => {
-      setParams({
-        operation: 'createOffer', nfTokenId: NFT_ID, isSellOffer: false, amountType: 'issued', amountValue: '25',
-        amountCurrency: 'EURO', amountIssuer: 'rIssuer', owner: 'rOwner', additionalFields: { expiration: '2030-01-01T00:00:00Z' },
-        waitForValidation: true, transactionOptions: {},
-      });
-      route(writeHandlers());
-      const result = await run();
-      const signed = xrplMock.__mockSign.mock.calls[0][0];
-      expect(signed.Flags).toBe(0);
-      expect(signed.Owner).toBe('rOwner');
-      expect(signed.Amount.currency).toHaveLength(40);
-      expect(signed.Expiration).toBe(Math.floor(Date.parse('2030-01-01T00:00:00Z') / 1000) - 946684800);
-      expect(result[0].json.offerId).toBe(OFFER_ID);
-    });
-
-    it('requires owner for buy offers', async () => {
-      setParams({ operation: 'createOffer', nfTokenId: NFT_ID, isSellOffer: false, amountType: 'xrp', amountValue: '1', owner: '', additionalFields: {} });
-      route(writeHandlers());
-      await expect(run()).rejects.toThrow('Owner is required');
-    });
-  });
-
-  describe('acceptOffer', () => {
-    it('brokers both offers with a broker fee in drops', async () => {
-      setParams({
-        operation: 'acceptOffer', acceptMode: 'broker', nfTokenSellOffer: OFFER_ID, nfTokenBuyOffer: OFFER_ID_2,
-        brokerFeeType: 'drops', brokerFeeValue: '1000', waitForValidation: true, transactionOptions: {},
-      });
-      route(writeHandlers());
-      await run();
-      const signed = xrplMock.__mockSign.mock.calls[0][0];
-      expect(signed).toMatchObject({ TransactionType: 'NFTokenAcceptOffer', NFTokenSellOffer: OFFER_ID, NFTokenBuyOffer: OFFER_ID_2, NFTokenBrokerFee: '1000' });
-    });
-
-    it('returns error item on submit RPC error with continueOnFail', async () => {
-      mockExecuteFunctions.continueOnFail.mockReturnValue(true);
-      setParams({ operation: 'acceptOffer', acceptMode: 'sell', nfTokenSellOffer: OFFER_ID, waitForValidation: true, transactionOptions: {} });
-      route(writeHandlers({ account_info: { result: { status: 'error', error: 'actNotFound', error_message: 'Account not found.' } } }));
-      const result = await run();
-      expect(result[0].json.error).toContain('actNotFound');
-    });
-  });
-
-  describe('cancelOffer', () => {
-    it('cancels multiple offers', async () => {
-      setParams({ operation: 'cancelOffer', nfTokenOffers: `${OFFER_ID}, ${OFFER_ID_2}`, waitForValidation: true, transactionOptions: { fee: 15 } });
-      route(writeHandlers());
-      await run();
-      const signed = xrplMock.__mockSign.mock.calls[0][0];
-      expect(signed.NFTokenOffers).toEqual([OFFER_ID, OFFER_ID_2]);
-      expect(signed.Fee).toBe('15');
-    });
-
-    it('rejects invalid offer IDs', async () => {
-      setParams({ operation: 'cancelOffer', nfTokenOffers: 'abc', waitForValidation: true, transactionOptions: {} });
-      await expect(run()).rejects.toThrow('64-character');
-    });
-  });
-
-  describe('getSellOffers', () => {
-    it('lists sell offers', async () => {
-      setParams({ operation: 'getSellOffers', nfTokenId: NFT_ID, ledgerIndex: 'validated', returnAll: false, limit: 50, marker: '' });
-      route({ nft_sell_offers: { result: { status: 'success', nft_id: NFT_ID, offers: [{ nft_offer_index: OFFER_ID, amount: '1000000' }] } } });
-      const result = await run();
-      expect(result[0].json.offers).toHaveLength(1);
-    });
-
-    it('treats objectNotFound as an empty list', async () => {
-      setParams({ operation: 'getSellOffers', nfTokenId: NFT_ID, ledgerIndex: 'validated', returnAll: false, limit: 50 });
-      route({ nft_sell_offers: { result: { status: 'error', error: 'objectNotFound', error_message: 'The requested object was not found.' } } });
-      const result = await run();
-      expect(result[0].json.offers).toEqual([]);
-    });
-  });
-
-  describe('getBuyOffers', () => {
-    it('lists buy offers with returnAll', async () => {
-      setParams({ operation: 'getBuyOffers', nfTokenId: NFT_ID, ledgerIndex: 'validated', returnAll: true });
-      route({ nft_buy_offers: { result: { status: 'success', ledger_index: 10, offers: [{ nft_offer_index: OFFER_ID }, { nft_offer_index: OFFER_ID_2 }] } } });
-      const result = await run();
-      expect(result).toHaveLength(2);
-    });
-
-    it('throws on HTTP failure', async () => {
-      setParams({ operation: 'getBuyOffers', nfTokenId: NFT_ID, ledgerIndex: 'validated', returnAll: false, limit: 50 });
-      mockExecuteFunctions.helpers.httpRequest.mockRejectedValue(new Error('ECONNREFUSED'));
-      await expect(run()).rejects.toThrow('ECONNREFUSED');
-    });
-  });
-});
-
-jest.mock('xrpl', () => ({
-  Wallet: {
-    fromSeed: jest.fn(() => ({
-      classicAddress: 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe',
-      sign: jest.fn(() => ({ tx_blob: 'DEADBEEF', hash: 'HASH123' })),
-    })),
-  },
-  xrpToDrops: (x: any) => String(Math.round(Number(x) * 1000000)),
-  dropsToXrp: (d: any) => Number(d) / 1000000,
-  convertStringToHex: (s: string) => Buffer.from(s, 'utf8').toString('hex').toUpperCase(),
-  isValidClassicAddress: (a: string) => /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/.test(a),
-}));
-
-// executeEscrowOperations is expected to be in scope (imported from the node module under test).
-
-describe('Escrow Resource', () => {
-  let mockExecuteFunctions: any;
-  let params: any;
-  const OWNER = 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe';
-  const DEST = 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh';
-
-  const mockRpc = (handlers: any) => {
-    mockExecuteFunctions.helpers.httpRequest.mockImplementation(async (opts: any) => {
-      const method = opts.body.method;
-      const handler = handlers[method];
-      if (handler === undefined) throw new Error('Unexpected RPC method ' + method);
-      const result = typeof handler === 'function' ? handler(opts.body.params[0]) : handler;
-      return { result };
-    });
-  };
-
-  const txHandlers = (overrides: any = {}) => ({
-    account_info: { status: 'success', account_data: { Sequence: 5 } },
-    fee: { status: 'success', drops: { base_fee: '10', open_ledger_fee: '10' }, ledger_current_index: 100 },
-    submit: { status: 'success', engine_result: 'tesSUCCESS', engine_result_message: 'The transaction was applied.' },
-    tx: { status: 'success', validated: true, ledger_index: 101, meta: { TransactionResult: 'tesSUCCESS' } },
-    ledger: { status: 'success', ledger_index: 101 },
-    ...overrides,
-  });
-
-  const getSigner = () => {
-    const { Wallet } = require('xrpl');
-    return Wallet.fromSeed.mock.results[Wallet.fromSeed.mock.results.length - 1].value.sign;
-  };
-
-  beforeEach(() => {
-    params = {};
-    jest.requireMock('xrpl').__sign.mockClear();
-    mockExecuteFunctions = {
-      getNodeParameter: jest.fn((name: string, _i: number, def?: any) => (name in params ? params[name] : def)),
-      getCredentials: jest.fn().mockResolvedValue({ apiKey: 'test-key', baseUrl: 'https://api.example.com' }),
-      getInputData: jest.fn().mockReturnValue([{ json: {} }]),
-      getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
-      continueOnFail: jest.fn().mockReturnValue(false),
-      helpers: { httpRequest: jest.fn(), requestWithAuthentication: jest.fn() },
-    };
-  });
-
-  describe('create', () => {
-    beforeEach(() => {
-      mockExecuteFunctions.getCredentials.mockResolvedValue({ baseUrl: 'https://api.example.com', seed: 'sTestSeed' });
-      params = {
-        operation: 'create',
-        destination: DEST,
-        amountType: 'xrp',
-        amountUnit: 'xrp',
-        amount: '10',
-        finishAfter: new Date(Date.now() + 3600 * 1000).toISOString(),
-        cancelAfter: new Date(Date.now() + 7200 * 1000).toISOString(),
-        condition: '',
-        additionalFields: { destinationTag: 7 },
-        waitForValidation: false,
-      };
-    });
-
-    it('should autofill, sign and submit an EscrowCreate', async () => {
-      mockRpc(txHandlers());
-      const result = await executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result).toHaveLength(1);
-      expect(result[0].json.hash).toBe('HASH123');
-      expect(result[0].json.escrowSequence).toBe(5);
-      expect(result[0].json.engineResult).toBe('tesSUCCESS');
-      const signedTx = getSigner().mock.calls[0][0];
-      expect(signedTx.TransactionType).toBe('EscrowCreate');
-      expect(signedTx.Amount).toBe('10000000');
-      expect(signedTx.Fee).toBe('10');
-      expect(signedTx.Sequence).toBe(5);
-      expect(signedTx.LastLedgerSequence).toBe(120);
-      expect(signedTx.DestinationTag).toBe(7);
-      expect(typeof signedTx.FinishAfter).toBe('number');
-      const submitCall = mockExecuteFunctions.helpers.httpRequest.mock.calls.find((c: any) => c[0].body.method === 'submit');
-      expect(submitCall[0].body.params[0]).toEqual({ tx_blob: 'DEADBEEF' });
-      expect(JSON.stringify(result)).not.toContain('sTestSeed');
-    });
-
-    it('should throw when the server returns an error status in the body', async () => {
-      mockRpc(txHandlers({ account_info: { status: 'error', error: 'actNotFound', error_message: 'Account not found.' } }));
-      await expect(executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/actNotFound/);
-    });
-
-    it('should reject when neither FinishAfter nor Condition is set', async () => {
-      params.finishAfter = '';
-      mockRpc(txHandlers());
-      await expect(executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/Finish After and\/or Condition/);
-    });
-  });
-
-  describe('get', () => {
-    it('should get an escrow by owner and sequence', async () => {
-      params = { operation: 'get', lookupBy: 'ownerSeq', owner: OWNER, seq: 12, ledgerIndex: 'validated' };
-      mockRpc({
-        ledger_entry: (p: any) => {
-          expect(p).toEqual({ ledger_index: 'validated', escrow: { owner: OWNER, seq: 12 } });
-          return {
-            status: 'success',
-            index: 'ABC',
-            ledger_index: 500,
-            validated: true,
-            node: { LedgerEntryType: 'Escrow', Amount: '5000000', FinishAfter: 800000000, Account: OWNER, Destination: DEST },
-          };
-        },
-      });
-      const result = await executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.index).toBe('ABC');
-      expect(result[0].json.AmountXRP).toBe('5');
-      expect(result[0].json.FinishAfterISO).toBe(new Date((800000000 + 946684800) * 1000).toISOString());
-    });
-
-    it('should throw on entryNotFound', async () => {
-      params = { operation: 'get', lookupBy: 'ownerSeq', owner: OWNER, seq: 12, ledgerIndex: 'validated' };
-      mockRpc({ ledger_entry: { status: 'error', error: 'entryNotFound', error_message: 'Entry not found.' } });
-      await expect(executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/entryNotFound/);
-    });
-
-    it('should return the error in output when continueOnFail is enabled', async () => {
-      params = { operation: 'get', lookupBy: 'ownerSeq', owner: OWNER, seq: 12, ledgerIndex: 'validated' };
-      mockExecuteFunctions.continueOnFail.mockReturnValue(true);
-      mockRpc({ ledger_entry: { status: 'error', error: 'entryNotFound', error_message: 'Entry not found.' } });
-      const result = await executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.error).toMatch(/entryNotFound/);
-    });
-  });
-
-  describe('getAll', () => {
-    it('should paginate with marker when returnAll is true', async () => {
-      params = { operation: 'getAll', account: OWNER, ledgerIndex: 'validated', returnAll: true, options: {} };
-      let call = 0;
-      mockRpc({
-        account_objects: (p: any) => {
-          call++;
-          if (call === 1) {
-            expect(p.marker).toBeUndefined();
-            return { status: 'success', ledger_index: 900, marker: 'M1', account_objects: [{ LedgerEntryType: 'Escrow', index: 'A', Amount: '1000000' }] };
-          }
-          expect(p.marker).toBe('M1');
-          expect(p.ledger_index).toBe(900);
-          return { status: 'success', ledger_index: 900, account_objects: [{ LedgerEntryType: 'Escrow', index: 'B', Amount: '2000000' }] };
-        },
-      });
-      const result = await executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result).toHaveLength(2);
-      expect(result[0].json.AmountXRP).toBe('1');
-      expect(result[1].json.index).toBe('B');
-    });
-
-    it('should throw for an invalid account address', async () => {
-      params = { operation: 'getAll', account: 'not-an-address', ledgerIndex: 'validated', returnAll: false, limit: 10, options: {} };
-      await expect(executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/classic address/);
-    });
-  });
-
-  describe('finish', () => {
-    beforeEach(() => {
-      mockExecuteFunctions.getCredentials.mockResolvedValue({ baseUrl: 'https://api.example.com', seed: 'sTestSeed' });
-    });
-
-    it('should submit EscrowFinish with fulfillment fee and wait for validation', async () => {
-      const fulfillment = 'A0228020' + '11'.repeat(32);
-      const condition = 'A0258020' + '22'.repeat(32) + '810120';
-      params = { operation: 'finish', owner: OWNER, offerSequence: 7, condition, fulfillment, additionalFields: {}, waitForValidation: true, validationTimeout: 5 };
-      mockRpc(txHandlers());
-      const result = await executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.validated).toBe(true);
-      expect(result[0].json.transactionResult).toBe('tesSUCCESS');
-      expect(result[0].json.tx_json.Fulfillment).toBe('[redacted]');
-      const signedTx = getSigner().mock.calls[0][0];
-      expect(signedTx.TransactionType).toBe('EscrowFinish');
-      expect(signedTx.OfferSequence).toBe(7);
-      expect(signedTx.Fee).toBe('360');
-    });
-
-    it('should throw on a tec result after validation', async () => {
-      params = { operation: 'finish', owner: OWNER, offerSequence: 7, condition: '', fulfillment: '', additionalFields: {}, waitForValidation: true, validationTimeout: 5 };
-      mockRpc(txHandlers({ tx: { status: 'success', validated: true, ledger_index: 101, meta: { TransactionResult: 'tecNO_PERMISSION' } } }));
-      await expect(executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/tecNO_PERMISSION/);
-    });
-  });
-
-  describe('delete', () => {
-    it('should submit EscrowCancel', async () => {
-      mockExecuteFunctions.getCredentials.mockResolvedValue({ baseUrl: 'https://api.example.com', seed: 'sTestSeed' });
-      params = { operation: 'delete', owner: OWNER, offerSequence: 9, additionalFields: {}, waitForValidation: false };
-      mockRpc(txHandlers());
-      const result = await executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }]);
-      expect(result[0].json.transactionType).toBe('EscrowCancel');
-      expect(result[0].json.offerSequence).toBe(9);
-      const signedTx = getSigner().mock.calls[0][0];
-      expect(signedTx.Owner).toBe(OWNER);
-    });
-
-    it('should throw when no wallet seed is configured', async () => {
-      params = { operation: 'delete', owner: OWNER, offerSequence: 9, additionalFields: {}, waitForValidation: false };
-      await expect(executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/seed/i);
-    });
-
-    it('should throw when submit returns a tem result', async () => {
-      mockExecuteFunctions.getCredentials.mockResolvedValue({ baseUrl: 'https://api.example.com', seed: 'sTestSeed' });
-      params = { operation: 'delete', owner: OWNER, offerSequence: 9, additionalFields: {}, waitForValidation: false };
-      mockRpc(txHandlers({ submit: { status: 'success', engine_result: 'temMALFORMED', engine_result_message: 'Malformed transaction.' } }));
-      await expect(executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/temMALFORMED/);
-    });
-  });
-});
-
-// executeTransactionOperations is provided by the node module under test
-describe('Transaction Resource', () => {
+	const OWNER = 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh';
+	const DEST = 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe';
 	let mockExecuteFunctions: any;
 
 	const setParams = (params: Record<string, any>) => {
-		mockExecuteFunctions.getNodeParameter.mockImplementation(
-			(name: string, _index: number, fallback?: any) => (name in params ? params[name] : fallback),
+		mockExecuteFunctions.getNodeParameter.mockImplementation((name: string, _i: number, fallback?: any) =>
+			name in params ? params[name] : fallback,
 		);
 	};
 
-	const mockRpc = (handlers: Record<string, any>) => {
-		mockExecuteFunctions.helpers.httpRequest.mockImplementation(async (opts: any) => {
-			const method: string = opts.body.method;
-			const handler = handlers[method];
-			if (handler === undefined) throw new Error('Unexpected method ' + method);
-			const result = typeof handler === 'function' ? handler(opts.body.params[0]) : handler;
-			return { result };
-		});
+	const rpcRouter = (handlers: Record<string, (params: any) => any>) => async (options: any) => {
+		const method = options.body.method;
+		const params = options.body.params[0];
+		const handler = handlers[method];
+		if (!handler) throw new Error(`Unexpected RPC method ${method}`);
+		return { result: handler(params) };
 	};
 
-	const HASH = 'E08D6E9754025BA2534A78707605E0601F03ACE063687A0CA1BDDACFCD1698C7';
+	const rpcError = (code: string, message: string) => ({
+		result: { status: 'error', error: code, error_message: message },
+	});
+
+	const run = async () => executeAccountOperations.call(mockExecuteFunctions, [{ json: {} }]);
 
 	beforeEach(() => {
 		mockExecuteFunctions = {
@@ -1857,282 +121,2226 @@ describe('Transaction Resource', () => {
 		};
 	});
 
-	describe('submit', () => {
-		it('submits a signed blob and waits for validation', async () => {
-			const { Wallet } = require('xrpl');
-			const wallet = Wallet.generate();
-			const destination = Wallet.generate().classicAddress;
-			const signed = wallet.sign({
-				TransactionType: 'Payment',
-				Account: wallet.classicAddress,
-				Destination: destination,
-				Amount: '1000000',
-				Fee: '12',
-				Sequence: 1,
-				LastLedgerSequence: 120,
-			});
-			require('xrpl').decode.mockReturnValueOnce({ TransactionType: 'Payment', TxnSignature: 'AB', LastLedgerSequence: 120 });
-			setParams({ operation: 'submit', submitInputType: 'txBlob', txBlob: signed.tx_blob, waitForValidation: true });
-			mockRpc({
-				submit: {
-					status: 'success',
-					engine_result: 'tesSUCCESS',
-					engine_result_message: 'The transaction was applied.',
-					tx_json: { hash: signed.hash, Fee: '12', LastLedgerSequence: 120 },
-					validated_ledger_index: 100,
-				},
-				tx: {
-					status: 'success',
+	describe('get', () => {
+		it('returns account_info with XRP balance conversion', async () => {
+			setParams({ operation: 'get', account: OWNER, ledgerIndex: 'validated', convertDropsToXrp: true, getOptions: {} });
+			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({
+				result: {
+					account_data: { Account: OWNER, Balance: '25000000', Sequence: 5, OwnerCount: 2, Flags: 0 },
+					ledger_index: 100,
 					validated: true,
-					hash: signed.hash,
-					ledger_index: 101,
-					meta: { TransactionResult: 'tesSUCCESS', delivered_amount: '1000000' },
+					status: 'success',
 				},
 			});
+			const result = await run();
+			expect(result).toHaveLength(1);
+			expect(result[0].json.balanceXrp).toBe('25');
+			expect(mockExecuteFunctions.helpers.httpRequest).toHaveBeenCalledWith(
+				expect.objectContaining({
+					method: 'POST',
+					url: 'https://api.example.com/',
+					body: {
+						method: 'account_info',
+						params: [expect.objectContaining({ account: OWNER, ledger_index: 'validated', api_version: 2 })],
+					},
+				}),
+			);
+		});
 
-			const result = await executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }]);
+		it('throws on result.status = error even with HTTP 200', async () => {
+			setParams({ operation: 'get', account: OWNER, getOptions: {} });
+			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(rpcError('actNotFound', 'Account not found.'));
+			await expect(run()).rejects.toThrow('actNotFound');
+		});
+
+		it('returns error json when continueOnFail is enabled', async () => {
+			setParams({ operation: 'get', account: OWNER, getOptions: {} });
+			mockExecuteFunctions.continueOnFail.mockReturnValue(true);
+			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(rpcError('actNotFound', 'Account not found.'));
+			const result = await run();
+			expect(result[0].json.error).toContain('actNotFound');
+		});
+
+		it('rejects an invalid address', async () => {
+			setParams({ operation: 'get', account: 'not-an-address', getOptions: {} });
+			await expect(run()).rejects.toThrow('Invalid XRPL classic address');
+		});
+	});
+
+	describe('getObjects', () => {
+		it('paginates with marker when returnAll is true', async () => {
+			setParams({ operation: 'getObjects', account: OWNER, objectType: 'offer', returnAll: true, objectsOptions: {} });
+			mockExecuteFunctions.helpers.httpRequest
+				.mockResolvedValueOnce({
+					result: { account: OWNER, account_objects: [{ index: '1' }, { index: '2' }], marker: 'M1', ledger_index: 50 },
+				})
+				.mockResolvedValueOnce({ result: { account: OWNER, account_objects: [{ index: '3' }], ledger_index: 50 } });
+			const result = await run();
+			expect(result[0].json.account_objects).toHaveLength(3);
+			const secondCall = mockExecuteFunctions.helpers.httpRequest.mock.calls[1][0];
+			expect(secondCall.body.params[0]).toEqual(
+				expect.objectContaining({ marker: 'M1', type: 'offer', ledger_index: 50 }),
+			);
+		});
+
+		it('throws on RPC error', async () => {
+			setParams({ operation: 'getObjects', account: OWNER, objectType: 'all', returnAll: false, limit: 50, objectsOptions: {} });
+			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(rpcError('invalidParams', 'Invalid field type.'));
+			await expect(run()).rejects.toThrow('invalidParams');
+		});
+	});
+
+	describe('getCurrencies', () => {
+		it('returns currencies', async () => {
+			setParams({ operation: 'getCurrencies', account: OWNER, ledgerIndex: '12345' });
+			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({
+				result: { receive_currencies: ['USD'], send_currencies: ['EUR'], status: 'success' },
+			});
+			const result = await run();
+			expect(result[0].json.receive_currencies).toEqual(['USD']);
+			const call = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0];
+			expect(call.body.method).toBe('account_currencies');
+			expect(call.body.params[0].ledger_index).toBe(12345);
+		});
+
+		it('throws on RPC error', async () => {
+			setParams({ operation: 'getCurrencies', account: OWNER });
+			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(rpcError('lgrNotFound', 'ledgerNotFound'));
+			await expect(run()).rejects.toThrow('lgrNotFound');
+		});
+	});
+
+	describe('getIssuerBalances', () => {
+		it('sends hot wallets as an array', async () => {
+			setParams({ operation: 'getIssuerBalances', account: OWNER, hotWallets: DEST, issuerBalancesOptions: { strict: true } });
+			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({
+				result: { account: OWNER, obligations: { USD: '100' }, status: 'success' },
+			});
+			const result = await run();
+			expect(result[0].json.obligations).toEqual({ USD: '100' });
+			const call = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0];
+			expect(call.body.method).toBe('gateway_balances');
+			expect(call.body.params[0].hotwallet).toEqual([DEST]);
+		});
+
+		it('throws on RPC error', async () => {
+			setParams({ operation: 'getIssuerBalances', account: OWNER, hotWallets: '', issuerBalancesOptions: {} });
+			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(rpcError('actNotFound', 'Account not found.'));
+			await expect(run()).rejects.toThrow('actNotFound');
+		});
+	});
+
+	describe('checkRippling', () => {
+		it('calls noripple_check with role and transactions', async () => {
+			setParams({ operation: 'checkRippling', account: OWNER, role: 'gateway', includeTransactions: true, problemLimit: 10 });
+			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({
+				result: { problems: ['You should immediately set your default ripple flag'], transactions: [{}], status: 'success' },
+			});
+			const result = await run();
+			expect(result[0].json.problems).toHaveLength(1);
+			const call = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0];
+			expect(call.body.method).toBe('noripple_check');
+			expect(call.body.params[0]).toEqual(expect.objectContaining({ role: 'gateway', transactions: true, limit: 10 }));
+		});
+
+		it('throws on RPC error', async () => {
+			setParams({ operation: 'checkRippling', account: OWNER, role: 'user' });
+			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(rpcError('invalidParams', 'Missing field role.'));
+			await expect(run()).rejects.toThrow('invalidParams');
+		});
+	});
+
+	describe('checkDepositAuthorized', () => {
+		it('calls deposit_authorized with credentials', async () => {
+			const credId = 'A'.repeat(64);
+			setParams({ operation: 'checkDepositAuthorized', sourceAccount: OWNER, destinationAccount: DEST, depositCredentials: credId });
+			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({
+				result: { deposit_authorized: true, source_account: OWNER, destination_account: DEST, status: 'success' },
+			});
+			const result = await run();
+			expect(result[0].json.deposit_authorized).toBe(true);
+			const call = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0];
+			expect(call.body.method).toBe('deposit_authorized');
+			expect(call.body.params[0].credentials).toEqual([credId]);
+		});
+
+		it('throws on RPC error', async () => {
+			setParams({ operation: 'checkDepositAuthorized', sourceAccount: OWNER, destinationAccount: DEST, depositCredentials: '' });
+			mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(rpcError('dstActMalformed', 'Destination account malformed.'));
+			await expect(run()).rejects.toThrow('dstActMalformed');
+		});
+	});
+
+	describe('update', () => {
+		let signMock: jest.Mock;
+		const hash = 'A'.repeat(64);
+
+		beforeEach(() => {
+			mockExecuteFunctions.getCredentials.mockResolvedValue({
+				apiKey: 'test-key',
+				baseUrl: 'https://api.example.com',
+				seed: 'sEdTestSeedValue',
+			});
+			signMock = jest.fn().mockReturnValue({ tx_blob: 'DEADBEEF', hash });
+			(Wallet.fromSeed as unknown as jest.Mock).mockReturnValue({ classicAddress: OWNER, address: OWNER, sign: signMock });
+		});
+
+		const baseHandlers = (submitResult: string, finalResult: string) => ({
+			account_info: () => ({ account_data: { Sequence: 5 }, ledger_current_index: 1000 }),
+			fee: () => ({ drops: { base_fee: '10', open_ledger_fee: '10' }, ledger_current_index: 1000 }),
+			server_info: () => ({ info: { validated_ledger: { reserve_base_xrp: 1, reserve_inc_xrp: 0.2 } } }),
+			submit: () => ({ engine_result: submitResult, engine_result_message: 'msg', tx_json: {} }),
+			tx: () => ({ validated: true, ledger_index: 1002, meta: { TransactionResult: finalResult }, tx_json: {}, hash }),
+			ledger: () => ({ ledger_index: 1001 }),
+		});
+
+		it('autofills, signs locally, submits and waits for validation', async () => {
+			setParams({
+				operation: 'update',
+				setFlag: 8,
+				clearFlag: 0,
+				updateFields: { domain: 'example.com' },
+				waitForValidation: true,
+				transactionOptions: {},
+			});
+			mockExecuteFunctions.helpers.httpRequest.mockImplementation(rpcRouter(baseHandlers('tesSUCCESS', 'tesSUCCESS')));
+			const result = await run();
+			expect(result[0].json.transactionResult).toBe('tesSUCCESS');
+			expect(result[0].json.validated).toBe(true);
+			const signedTx = signMock.mock.calls[0][0];
+			expect(signedTx).toEqual(
+				expect.objectContaining({
+					TransactionType: 'AccountSet',
+					Account: OWNER,
+					SetFlag: 8,
+					Domain: '6578616D706C652E636F6D',
+					Sequence: 5,
+					Fee: '10',
+					LastLedgerSequence: 1020,
+				}),
+			);
+		});
+
+		it('throws when submit returns a tem result', async () => {
+			setParams({ operation: 'update', setFlag: 1, clearFlag: 0, updateFields: {}, waitForValidation: true, transactionOptions: {} });
+			mockExecuteFunctions.helpers.httpRequest.mockImplementation(rpcRouter(baseHandlers('temMALFORMED', 'tesSUCCESS')));
+			await expect(run()).rejects.toThrow('temMALFORMED');
+		});
+
+		it('throws on a final tec failure', async () => {
+			setParams({ operation: 'update', setFlag: 1, clearFlag: 0, updateFields: {}, waitForValidation: true, transactionOptions: {} });
+			mockExecuteFunctions.helpers.httpRequest.mockImplementation(rpcRouter(baseHandlers('tesSUCCESS', 'tecNO_PERMISSION')));
+			await expect(run()).rejects.toThrow('tecNO_PERMISSION');
+		});
+
+		it('rejects when no settings are specified', async () => {
+			setParams({ operation: 'update', setFlag: 0, clearFlag: 0, updateFields: {} });
+			await expect(run()).rejects.toThrow('No account settings specified');
+		});
+	});
+
+	describe('delete', () => {
+		let signMock: jest.Mock;
+		const hash = 'B'.repeat(64);
+
+		beforeEach(() => {
+			mockExecuteFunctions.getCredentials.mockResolvedValue({
+				apiKey: 'test-key',
+				baseUrl: 'https://api.example.com',
+				seed: 'sEdTestSeedValue',
+			});
+			signMock = jest.fn().mockReturnValue({ tx_blob: 'CAFEBABE', hash });
+			(Wallet.fromSeed as unknown as jest.Mock).mockReturnValue({ classicAddress: OWNER, address: OWNER, sign: signMock });
+		});
+
+		const handlers = (ownerSequence: number) => ({
+			account_info: (p: any) =>
+				p.account === OWNER
+					? { account_data: { Sequence: ownerSequence }, ledger_current_index: 1000 }
+					: { account_data: { Account: DEST, Flags: 0 }, account_flags: { requireDestinationTag: false } },
+			account_objects: () => ({ account_objects: [] }),
+			fee: () => ({ drops: { base_fee: '10', open_ledger_fee: '10' }, ledger_current_index: 1000 }),
+			server_info: () => ({ info: { validated_ledger: { reserve_base_xrp: 1, reserve_inc_xrp: 0.2 } } }),
+			submit: () => ({ engine_result: 'tesSUCCESS', engine_result_message: 'ok', tx_json: {} }),
+			tx: () => ({ validated: true, ledger_index: 1002, meta: { TransactionResult: 'tesSUCCESS' }, tx_json: {}, hash }),
+			ledger: () => ({ ledger_index: 1001 }),
+		});
+
+		it('submits AccountDelete with owner-reserve fee', async () => {
+			setParams({
+				operation: 'delete',
+				destination: DEST,
+				deleteOptions: { destinationTag: 12345 },
+				waitForValidation: true,
+				transactionOptions: {},
+			});
+			mockExecuteFunctions.helpers.httpRequest.mockImplementation(rpcRouter(handlers(100)));
+			const result = await run();
+			expect(result[0].json.transactionResult).toBe('tesSUCCESS');
+			const signedTx = signMock.mock.calls[0][0];
+			expect(signedTx).toEqual(
+				expect.objectContaining({
+					TransactionType: 'AccountDelete',
+					Destination: DEST,
+					DestinationTag: 12345,
+					Fee: '200000',
+				}),
+			);
+		});
+
+		it('throws when the account is too new to delete', async () => {
+			setParams({ operation: 'delete', destination: DEST, deleteOptions: {}, waitForValidation: true, transactionOptions: {} });
+			mockExecuteFunctions.helpers.httpRequest.mockImplementation(rpcRouter(handlers(900)));
+			await expect(run()).rejects.toThrow('Cannot delete account yet');
+			expect(signMock).not.toHaveBeenCalled();
+		});
+	});
+});
+
+jest.mock('xrpl');
+
+// executePaymentOperations is provided by the merged node module import in the test file header.
+
+describe('Payment Resource', () => {
+  let mockExecuteFunctions: any;
+  let mockSign: jest.Mock;
+
+  const CHECK_ID = 'A'.repeat(64);
+
+  const setParams = (params: Record<string, any>) => {
+    mockExecuteFunctions.getNodeParameter.mockImplementation(
+      (name: string, _i: number, fallback?: any) => (params[name] !== undefined ? params[name] : fallback),
+    );
+  };
+
+  const autofillResponses = () => {
+    mockExecuteFunctions.helpers.httpRequest
+      .mockResolvedValueOnce({ result: { status: 'success', account_data: { Sequence: 5 } } })
+      .mockResolvedValueOnce({ result: { status: 'success', drops: { base_fee: '10', open_ledger_fee: '12', minimum_fee: '10' } } })
+      .mockResolvedValueOnce({ result: { status: 'success', ledger_current_index: 100 } });
+  };
+
+  beforeEach(() => {
+    mockExecuteFunctions = {
+      getNodeParameter: jest.fn(),
+      getCredentials: jest.fn().mockResolvedValue({
+        apiKey: 'test-key',
+        baseUrl: 'https://api.example.com',
+        seed: 'sEdTestSeedValue',
+      }),
+      getInputData: jest.fn().mockReturnValue([{ json: {} }]),
+      getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
+      continueOnFail: jest.fn().mockReturnValue(false),
+      helpers: { httpRequest: jest.fn(), requestWithAuthentication: jest.fn() },
+    };
+    mockSign = jest.fn().mockReturnValue({ tx_blob: 'DEADBEEF', hash: 'HASH123' });
+    (Wallet.fromSeed as unknown as jest.Mock).mockReturnValue({
+      classicAddress: 'rSenderAddressXXXXXXXXXXXXXXXXXX',
+      address: 'rSenderAddressXXXXXXXXXXXXXXXXXX',
+      sign: mockSign,
+    });
+  });
+
+  describe('create', () => {
+    it('should autofill, sign, submit an XRP payment and wait for validation', async () => {
+      setParams({
+        operation: 'create',
+        destination: 'rDestinationXXXXXXXXXXXXXXXXXXXX',
+        amountType: 'xrp',
+        xrpUnit: 'xrp',
+        amount: '1.5',
+        checkDestinationTag: false,
+        waitForValidation: true,
+        additionalFields: { destinationTag: 42, flags: [] },
+      });
+      autofillResponses();
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce({ result: { status: 'success', engine_result: 'tesSUCCESS', engine_result_message: 'ok', accepted: true } })
+        .mockResolvedValueOnce({
+          result: {
+            status: 'success',
+            validated: true,
+            ledger_index: 101,
+            meta: { TransactionResult: 'tesSUCCESS', delivered_amount: '1500000' },
+            tx_json: { TransactionType: 'Payment', DeliverMax: '1500000', Fee: '12' },
+          },
+        });
+
+      const result = await executePaymentOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(mockSign).toHaveBeenCalledWith(
+        expect.objectContaining({
+          TransactionType: 'Payment',
+          Amount: '1500000',
+          DestinationTag: 42,
+          Sequence: 5,
+          Fee: '12',
+          LastLedgerSequence: 120,
+          Account: 'rSenderAddressXXXXXXXXXXXXXXXXXX',
+        }),
+      );
+      const submitCall = mockExecuteFunctions.helpers.httpRequest.mock.calls[3][0];
+      expect(submitCall.url).toBe('https://api.example.com/');
+      expect(submitCall.body.method).toBe('submit');
+      expect(submitCall.body.params[0].tx_blob).toBe('DEADBEEF');
+      expect(result).toHaveLength(1);
+      expect(result[0].json.TransactionResult).toBe('tesSUCCESS');
+      expect(result[0].json.delivered_amount_xrp).toBe('1.5');
+      expect(result[0].json.hash).toBe('HASH123');
+    });
+
+    it('should fail when the destination requires a destination tag', async () => {
+      setParams({
+        operation: 'create',
+        destination: 'rExchangeXXXXXXXXXXXXXXXXXXXXXXX',
+        amountType: 'xrp',
+        xrpUnit: 'drops',
+        amount: '1000',
+        checkDestinationTag: true,
+        waitForValidation: false,
+        additionalFields: {},
+      });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({
+        result: { status: 'success', account_flags: { requireDestinationTag: true }, account_data: { Flags: 131072 } },
+      });
+
+      await expect(executePaymentOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/destination tag/);
+      expect(mockSign).not.toHaveBeenCalled();
+    });
+
+    it('should throw when submit returns a tem result', async () => {
+      setParams({
+        operation: 'create',
+        destination: 'rDestinationXXXXXXXXXXXXXXXXXXXX',
+        amountType: 'issued',
+        amount: '10',
+        currency: 'USD',
+        issuer: 'rIssuerXXXXXXXXXXXXXXXXXXXXXXXXX',
+        checkDestinationTag: false,
+        waitForValidation: false,
+      });
+      autofillResponses();
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({
+        result: { status: 'success', engine_result: 'temBAD_AMOUNT', engine_result_message: 'Malformed amount' },
+      });
+
+      await expect(executePaymentOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/temBAD_AMOUNT/);
+    });
+  });
+
+  describe('get', () => {
+    it('should get a payment by hash and expose delivered_amount', async () => {
+      setParams({ operation: 'get', transactionHash: 'ABC123', getOptions: {} });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({
+        result: {
+          status: 'success',
+          hash: 'ABC123',
+          validated: true,
+          meta: { TransactionResult: 'tesSUCCESS', delivered_amount: '2500000' },
+          tx_json: { TransactionType: 'Payment', DeliverMax: '2500000' },
+        },
+      });
+
+      const result = await executePaymentOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      const call = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0];
+      expect(call.method).toBe('POST');
+      expect(call.body.method).toBe('tx');
+      expect(call.body.params[0]).toEqual(expect.objectContaining({ transaction: 'ABC123', binary: false, api_version: 2 }));
+      expect(result[0].json.delivered_amount).toBe('2500000');
+      expect(result[0].json.delivered_amount_xrp).toBe('2.5');
+      expect(result[0].json.TransactionResult).toBe('tesSUCCESS');
+    });
+
+    it('should throw on an RPC error returned with HTTP 200', async () => {
+      setParams({ operation: 'get', transactionHash: 'MISSING', getOptions: {} });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({
+        result: { status: 'error', error: 'txnNotFound', error_message: 'Transaction not found.' },
+      });
+
+      await expect(executePaymentOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/Transaction not found/);
+    });
+  });
+
+  describe('getAll', () => {
+    it('should list only Payment transactions for the account', async () => {
+      setParams({ operation: 'getAll', account: 'rAccountXXXXXXXXXXXXXXXXXXXXXXXX', returnAll: false, limit: 10, getAllOptions: {} });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({
+        result: {
+          status: 'success',
+          transactions: [
+            {
+              hash: 'H1',
+              ledger_index: 10,
+              validated: true,
+              tx_json: { TransactionType: 'Payment', Account: 'rOther', Destination: 'rAccountXXXXXXXXXXXXXXXXXXXXXXXX', DeliverMax: '1000000' },
+              meta: { TransactionResult: 'tesSUCCESS', delivered_amount: '1000000' },
+            },
+            {
+              hash: 'H2',
+              ledger_index: 11,
+              validated: true,
+              tx_json: { TransactionType: 'OfferCreate', Account: 'rAccountXXXXXXXXXXXXXXXXXXXXXXXX' },
+              meta: { TransactionResult: 'tesSUCCESS' },
+            },
+          ],
+        },
+      });
+
+      const result = await executePaymentOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.method).toBe('account_tx');
+      expect(result).toHaveLength(1);
+      expect(result[0].json.hash).toBe('H1');
+      expect(result[0].json.direction).toBe('received');
+      expect(result[0].json.delivered_amount_xrp).toBe('1');
+    });
+
+    it('should return an error item when continueOnFail is enabled', async () => {
+      mockExecuteFunctions.continueOnFail.mockReturnValue(true);
+      setParams({ operation: 'getAll', account: 'rBad', returnAll: true, getAllOptions: {} });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({
+        result: { status: 'error', error: 'actMalformed', error_message: 'Account malformed.' },
+      });
+
+      const result = await executePaymentOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(result).toHaveLength(1);
+      expect(result[0].json.error).toMatch(/Account malformed/);
+    });
+  });
+
+  describe('findPath', () => {
+    it('should call ripple_path_find with an encoded destination amount', async () => {
+      setParams({
+        operation: 'findPath',
+        sourceAccount: 'rSourceXXXXXXXXXXXXXXXXXXXXXXXXX',
+        destinationAccount: 'rDestXXXXXXXXXXXXXXXXXXXXXXXXXXX',
+        pathAmountType: 'issued',
+        pathAmountValue: '5',
+        pathCurrency: 'EURO',
+        pathIssuer: 'rIssuerXXXXXXXXXXXXXXXXXXXXXXXXX',
+        findPathOptions: { sourceCurrencies: { currency: [{ currency: 'XRP' }] } },
+      });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({
+        result: { status: 'success', alternatives: [{ source_amount: '5100000', paths_computed: [] }] },
+      });
+
+      const result = await executePaymentOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      const params = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.params[0];
+      expect(mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.method).toBe('ripple_path_find');
+      expect(params.destination_amount.currency).toBe('4555524F00000000000000000000000000000000');
+      expect(params.source_currencies).toEqual([{ currency: 'XRP' }]);
+      expect(params.ledger_index).toBe('validated');
+      expect(result[0].json.alternatives).toHaveLength(1);
+    });
+
+    it('should reject XRP as an issued currency code', async () => {
+      setParams({
+        operation: 'findPath',
+        sourceAccount: 'rSource',
+        destinationAccount: 'rDest',
+        pathAmountType: 'issued',
+        pathAmountValue: '5',
+        pathCurrency: 'XRP',
+        pathIssuer: 'rIssuer',
+        findPathOptions: {},
+      });
+
+      await expect(executePaymentOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/XRP/);
+      expect(mockExecuteFunctions.helpers.httpRequest).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('createCheck', () => {
+    it('should create a check and return the CheckID', async () => {
+      setParams({
+        operation: 'createCheck',
+        destination: 'rDestinationXXXXXXXXXXXXXXXXXXXX',
+        checkSendMaxType: 'xrp',
+        checkSendMaxXrpUnit: 'xrp',
+        checkSendMaxValue: '100',
+        waitForValidation: true,
+        checkAdditionalFields: { expiration: '2030-01-01T00:00:00Z' },
+      });
+      autofillResponses();
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce({ result: { status: 'success', engine_result: 'tesSUCCESS' } })
+        .mockResolvedValueOnce({
+          result: {
+            status: 'success',
+            validated: true,
+            meta: {
+              TransactionResult: 'tesSUCCESS',
+              AffectedNodes: [{ CreatedNode: { LedgerEntryType: 'Check', LedgerIndex: CHECK_ID } }],
+            },
+          },
+        });
+
+      const result = await executePaymentOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(mockSign).toHaveBeenCalledWith(
+        expect.objectContaining({
+          TransactionType: 'CheckCreate',
+          SendMax: '100000000',
+          Expiration: Math.floor(Date.parse('2030-01-01T00:00:00Z') / 1000) - 946684800,
+        }),
+      );
+      expect(result[0].json.CheckID).toBe(CHECK_ID);
+    });
+
+    it('should throw when no wallet seed is configured', async () => {
+      mockExecuteFunctions.getCredentials.mockResolvedValue({ apiKey: 'test-key', baseUrl: 'https://api.example.com' });
+      setParams({
+        operation: 'createCheck',
+        destination: 'rDestinationXXXXXXXXXXXXXXXXXXXX',
+        checkSendMaxType: 'xrp',
+        checkSendMaxXrpUnit: 'drops',
+        checkSendMaxValue: '1000',
+        waitForValidation: false,
+        checkAdditionalFields: {},
+      });
+
+      await expect(executePaymentOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/seed/);
+    });
+  });
+
+  describe('cashCheck', () => {
+    it('should cash a check for an exact amount without waiting', async () => {
+      setParams({
+        operation: 'cashCheck',
+        checkId: CHECK_ID,
+        cashMode: 'amount',
+        cashAmountType: 'xrp',
+        cashXrpUnit: 'drops',
+        cashValue: '5000000',
+        waitForValidation: false,
+      });
+      autofillResponses();
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({
+        result: { status: 'success', engine_result: 'tesSUCCESS', tx_json: { TransactionType: 'CheckCash' } },
+      });
+
+      const result = await executePaymentOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(mockSign).toHaveBeenCalledWith(expect.objectContaining({ TransactionType: 'CheckCash', CheckID: CHECK_ID, Amount: '5000000' }));
+      expect(result[0].json.engine_result).toBe('tesSUCCESS');
+      expect(result[0].json.validated).toBe(false);
+    });
+
+    it('should report a tec final failure as an error item with continueOnFail', async () => {
+      mockExecuteFunctions.continueOnFail.mockReturnValue(true);
+      setParams({
+        operation: 'cashCheck',
+        checkId: CHECK_ID,
+        cashMode: 'deliverMin',
+        cashAmountType: 'issued',
+        cashValue: '10',
+        cashCurrency: 'USD',
+        cashIssuer: 'rIssuerXXXXXXXXXXXXXXXXXXXXXXXXX',
+        waitForValidation: true,
+      });
+      autofillResponses();
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce({ result: { status: 'success', engine_result: 'tesSUCCESS' } })
+        .mockResolvedValueOnce({ result: { status: 'success', validated: true, meta: { TransactionResult: 'tecNO_PERMISSION' } } });
+
+      const result = await executePaymentOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(result[0].json.error).toMatch(/tecNO_PERMISSION/);
+    });
+  });
+
+  describe('cancelCheck', () => {
+    it('should cancel a check', async () => {
+      setParams({ operation: 'cancelCheck', checkId: CHECK_ID, waitForValidation: true });
+      autofillResponses();
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce({ result: { status: 'success', engine_result: 'tesSUCCESS' } })
+        .mockResolvedValueOnce({ result: { status: 'success', validated: true, ledger_index: 102, meta: { TransactionResult: 'tesSUCCESS' } } });
+
+      const result = await executePaymentOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(mockSign).toHaveBeenCalledWith(expect.objectContaining({ TransactionType: 'CheckCancel', CheckID: CHECK_ID }));
+      expect(result[0].json.TransactionResult).toBe('tesSUCCESS');
+      expect(result[0].json.ledger_index).toBe(102);
+    });
+
+    it('should throw when the signing account is not found', async () => {
+      setParams({ operation: 'cancelCheck', checkId: CHECK_ID, waitForValidation: false });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({
+        result: { status: 'error', error: 'actNotFound', error_message: 'Account not found.' },
+      });
+
+      await expect(executePaymentOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/Account not found/);
+    });
+
+    it('should reject an invalid Check ID', async () => {
+      setParams({ operation: 'cancelCheck', checkId: 'not-a-check', waitForValidation: false });
+
+      await expect(executePaymentOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/Check ID/);
+      expect(mockExecuteFunctions.helpers.httpRequest).not.toHaveBeenCalled();
+    });
+  });
+});
+
+const mockSign = jest.fn();
+
+jest.mock('xrpl', () => ({
+  Wallet: {
+    fromSeed: jest.fn(() => ({
+      classicAddress: 'rHolderAccount111111111111111111',
+      address: 'rHolderAccount111111111111111111',
+      sign: (...args: any[]) => mockSign(...args),
+    })),
+  },
+}));
+
+// executeTrustLineOperations is expected to be imported from the node file in the merged test file.
+
+describe('TrustLine Resource', () => {
+  let mockExecuteFunctions: any;
+
+  const setParams = (params: { [key: string]: any }): void => {
+    mockExecuteFunctions.getNodeParameter.mockImplementation(
+      (name: string, _i: number, def?: any) => (name in params ? params[name] : def),
+    );
+  };
+
+  const ok = (result: any): any => ({ result: { status: 'success', ...result } });
+
+  const accountInfoResponse = (flags: number = 0): any => ok({ account_data: { Sequence: 5, Flags: flags } });
+  const feeResponse = (): any =>
+    ok({ drops: { base_fee: '10', open_ledger_fee: '12', minimum_fee: '10' }, ledger_current_index: 1000 });
+  const submitResponse = (engine: string = 'tesSUCCESS'): any =>
+    ok({ engine_result: engine, engine_result_message: 'message', accepted: true, applied: true, tx_json: {} });
+  const txValidatedResponse = (code: string = 'tesSUCCESS'): any =>
+    ok({ validated: true, ledger_index: 1001, hash: 'HASH123', meta: { TransactionResult: code }, tx_json: {} });
+
+  beforeEach(() => {
+    mockSign.mockReset();
+    mockSign.mockReturnValue({ tx_blob: 'DEADBEEF', hash: 'HASH123' });
+    mockExecuteFunctions = {
+      getNodeParameter: jest.fn(),
+      getCredentials: jest.fn().mockResolvedValue({ apiKey: 'test-key', baseUrl: 'https://api.example.com', seed: 'sEdTestSeed' }),
+      getInputData: jest.fn().mockReturnValue([{ json: {} }]),
+      getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
+      continueOnFail: jest.fn().mockReturnValue(false),
+      helpers: { httpRequest: jest.fn(), requestWithAuthentication: jest.fn() },
+    };
+  });
+
+  describe('create', () => {
+    it('should sign, submit and wait for validation of a TrustSet transaction', async () => {
+      setParams({
+        operation: 'create',
+        currency: 'USD',
+        issuer: 'rIssuer',
+        limitValue: '1000',
+        flags: ['tfSetNoRipple'],
+        additionalFields: {},
+        waitForValidation: true,
+      });
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce(accountInfoResponse())
+        .mockResolvedValueOnce(feeResponse())
+        .mockResolvedValueOnce(submitResponse())
+        .mockResolvedValueOnce(txValidatedResponse());
+
+      const result = await executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(mockSign).toHaveBeenCalledWith(
+        expect.objectContaining({
+          TransactionType: 'TrustSet',
+          Account: 'rHolderAccount111111111111111111',
+          LimitAmount: { currency: 'USD', issuer: 'rIssuer', value: '1000' },
+          Flags: 131072,
+          Sequence: 5,
+          Fee: '12',
+          LastLedgerSequence: 1020,
+        }),
+      );
+      const submitCall = mockExecuteFunctions.helpers.httpRequest.mock.calls[2][0];
+      expect(submitCall.method).toBe('POST');
+      expect(submitCall.url).toBe('https://api.example.com');
+      expect(submitCall.body.method).toBe('submit');
+      expect(submitCall.body.params[0]).toEqual(expect.objectContaining({ tx_blob: 'DEADBEEF', api_version: 2 }));
+      expect(result).toHaveLength(1);
+      expect(result[0].json).toEqual(
+        expect.objectContaining({ hash: 'HASH123', validated: true, result: 'tesSUCCESS' }),
+      );
+    });
+
+    it('should throw when submit returns a tem result', async () => {
+      setParams({
+        operation: 'create',
+        currency: 'USD',
+        issuer: 'rIssuer',
+        limitValue: '1000',
+        flags: [],
+        additionalFields: {},
+        waitForValidation: true,
+      });
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce(accountInfoResponse())
+        .mockResolvedValueOnce(feeResponse())
+        .mockResolvedValueOnce(submitResponse('temBAD_LIMIT'));
+
+      await expect(
+        executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]),
+      ).rejects.toThrow('temBAD_LIMIT');
+    });
+
+    it('should throw when the final result is a tec code', async () => {
+      setParams({
+        operation: 'create',
+        currency: 'USD',
+        issuer: 'rIssuer',
+        limitValue: '1000',
+        flags: [],
+        additionalFields: {},
+        waitForValidation: true,
+      });
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce(accountInfoResponse())
+        .mockResolvedValueOnce(feeResponse())
+        .mockResolvedValueOnce(submitResponse())
+        .mockResolvedValueOnce(txValidatedResponse('tecNO_LINE_INSUF_RESERVE'));
+
+      await expect(
+        executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]),
+      ).rejects.toThrow('tecNO_LINE_INSUF_RESERVE');
+    });
+  });
+
+  describe('update', () => {
+    it('should keep the current limit when New Limit is empty and apply flags', async () => {
+      setParams({
+        operation: 'update',
+        currency: 'USD',
+        issuer: 'rIssuer',
+        newLimitValue: '',
+        flags: ['tfSetFreeze'],
+        additionalFields: {},
+        waitForValidation: false,
+      });
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce(ok({ ledger_index: 900, lines: [{ account: 'rIssuer', currency: 'USD', limit: '500', balance: '10' }] }))
+        .mockResolvedValueOnce(accountInfoResponse())
+        .mockResolvedValueOnce(feeResponse())
+        .mockResolvedValueOnce(submitResponse());
+
+      const result = await executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(mockSign).toHaveBeenCalledWith(
+        expect.objectContaining({
+          LimitAmount: { currency: 'USD', issuer: 'rIssuer', value: '500' },
+          Flags: 1048576,
+        }),
+      );
+      expect(result[0].json).toEqual(expect.objectContaining({ hash: 'HASH123', validated: false, engine_result: 'tesSUCCESS' }));
+    });
+
+    it('should throw when no existing trust line is found', async () => {
+      setParams({
+        operation: 'update',
+        currency: 'USD',
+        issuer: 'rIssuer',
+        newLimitValue: '',
+        flags: [],
+        additionalFields: {},
+        waitForValidation: false,
+      });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(ok({ lines: [] }));
+
+      await expect(
+        executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]),
+      ).rejects.toThrow('No existing trust line');
+    });
+  });
+
+  describe('delete', () => {
+    it('should submit TrustSet with value 0 and set NoRipple when DefaultRipple is off', async () => {
+      setParams({
+        operation: 'delete',
+        currency: 'USD',
+        issuer: 'rIssuer',
+        deleteOptions: {},
+        waitForValidation: false,
+      });
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce(ok({ lines: [{ account: 'rIssuer', currency: 'USD', limit: '100', balance: '0' }] }))
+        .mockResolvedValueOnce(accountInfoResponse(0))
+        .mockResolvedValueOnce(feeResponse())
+        .mockResolvedValueOnce(submitResponse());
+
+      const result = await executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(mockSign).toHaveBeenCalledWith(
+        expect.objectContaining({
+          TransactionType: 'TrustSet',
+          LimitAmount: { currency: 'USD', issuer: 'rIssuer', value: '0' },
+          Flags: 131072,
+          QualityIn: 0,
+          QualityOut: 0,
+        }),
+      );
+      expect(result[0].json).toEqual(expect.objectContaining({ hash: 'HASH123' }));
+    });
+
+    it('should throw when the trust line balance is not zero', async () => {
+      setParams({
+        operation: 'delete',
+        currency: 'USD',
+        issuer: 'rIssuer',
+        deleteOptions: {},
+        waitForValidation: false,
+      });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(
+        ok({ lines: [{ account: 'rIssuer', currency: 'USD', limit: '100', balance: '5' }] }),
+      );
+
+      await expect(
+        executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]),
+      ).rejects.toThrow('balance');
+      expect(mockSign).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getAll', () => {
+    it('should list trust lines and split them into items', async () => {
+      setParams({
+        operation: 'getAll',
+        account: 'rHolder',
+        returnAll: false,
+        limit: 50,
+        ledgerIndex: 'validated',
+        getAllOptions: {},
+      });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(
+        ok({
+          account: 'rHolder',
+          ledger_index: 900,
+          lines: [
+            { account: 'rIssuer', currency: 'USD', balance: '1', limit: '100' },
+            { account: 'rIssuer2', currency: '534F4C4F00000000000000000000000000000000', balance: '2', limit: '200' },
+          ],
+        }),
+      );
+
+      const result = await executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      const call = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0];
+      expect(call.body.method).toBe('account_lines');
+      expect(call.body.params[0]).toEqual(
+        expect.objectContaining({ account: 'rHolder', ledger_index: 'validated', limit: 50, api_version: 2 }),
+      );
+      expect(result).toHaveLength(2);
+      expect(result[1].json.currency_code).toBe('SOLO');
+    });
+
+    it('should throw when the response contains result.status = error', async () => {
+      setParams({
+        operation: 'getAll',
+        account: 'rMissing',
+        returnAll: false,
+        limit: 50,
+        ledgerIndex: 'validated',
+        getAllOptions: {},
+      });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({
+        result: { status: 'error', error: 'actNotFound', error_message: 'Account not found.' },
+      });
+
+      await expect(
+        executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]),
+      ).rejects.toThrow('actNotFound');
+    });
+  });
+
+  describe('get', () => {
+    it('should fetch a RippleState entry with a hex-encoded currency', async () => {
+      setParams({
+        operation: 'get',
+        account1: 'rAccountA',
+        account2: 'rAccountB',
+        currency: 'SOLO',
+        ledgerIndex: 'validated',
+      });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(
+        ok({
+          index: 'ABC123',
+          ledger_index: 900,
+          validated: true,
+          node: {
+            LedgerEntryType: 'RippleState',
+            Balance: { currency: '534F4C4F00000000000000000000000000000000', issuer: 'rrrrrrrrrrrrrrrrrrrrBZbvji', value: '0' },
+          },
+        }),
+      );
+
+      const result = await executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      const call = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0];
+      expect(call.body.method).toBe('ledger_entry');
+      expect(call.body.params[0].ripple_state).toEqual({
+        accounts: ['rAccountA', 'rAccountB'],
+        currency: '534F4C4F00000000000000000000000000000000',
+      });
+      expect(result[0].json).toEqual(
+        expect.objectContaining({ LedgerEntryType: 'RippleState', index: 'ABC123', currency_code: 'SOLO' }),
+      );
+    });
+
+    it('should return the error in the output when continueOnFail is enabled', async () => {
+      mockExecuteFunctions.continueOnFail.mockReturnValue(true);
+      setParams({
+        operation: 'get',
+        account1: 'rAccountA',
+        account2: 'rAccountB',
+        currency: 'USD',
+        ledgerIndex: 'validated',
+      });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce({
+        result: { status: 'error', error: 'entryNotFound', error_message: 'Entry not found.' },
+      });
+
+      const result = await executeTrustLineOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(result).toHaveLength(1);
+      expect(result[0].json.error).toContain('entryNotFound');
+    });
+  });
+});
+
+jest.mock('xrpl', () => ({
+	Wallet: {
+		fromSeed: jest.fn(() => ({
+			classicAddress: 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe',
+			address: 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe',
+			sign: jest.fn(() => ({ tx_blob: 'DEADBEEF', hash: 'ABC123HASH' })),
+		})),
+	},
+}));
+
+
+describe('Offer Resource', () => {
+	const ACCOUNT = 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe';
+	const ISSUER = 'rvYAfWj5gh67oV6fW32ZzP3Aw4Eubs59B';
+	const OTHER = 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh';
+	const HASH64 = 'A'.repeat(64);
+
+	let mockExecuteFunctions: any;
+	let params: Record<string, any>;
+
+	const setParams = (p: Record<string, any>) => {
+		params = p;
+		mockExecuteFunctions.getNodeParameter.mockImplementation((name: string, _i: number, fallback?: any) =>
+			name in params ? params[name] : fallback,
+		);
+	};
+
+	const mockRpc = (handlers: Record<string, any>) => {
+		mockExecuteFunctions.helpers.httpRequest.mockImplementation(async (opts: any) => {
+			const method = opts.body.method;
+			const handler = handlers[method];
+			if (handler === undefined) throw new Error('Unexpected method ' + method);
+			return { result: typeof handler === 'function' ? handler(opts.body.params[0]) : handler };
+		});
+	};
+
+	const txHandlers = (meta: any, engineResult = 'tesSUCCESS') => ({
+		account_info: { status: 'success', account_data: { Sequence: 5 }, ledger_current_index: 100 },
+		fee: { status: 'success', drops: { base_fee: '10', open_ledger_fee: '12' } },
+		submit: { status: 'success', engine_result: engineResult, engine_result_message: 'msg', tx_json: { hash: 'ABC123HASH' } },
+		tx: { status: 'success', validated: true, ledger_index: 101, meta, tx_json: { Sequence: 5 } },
+	});
+
+	beforeEach(() => {
+		mockExecuteFunctions = {
+			getNodeParameter: jest.fn(),
+			getCredentials: jest.fn().mockResolvedValue({ apiKey: 'test-key', baseUrl: 'https://api.example.com' }),
+			getInputData: jest.fn().mockReturnValue([{ json: {} }]),
+			getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
+			continueOnFail: jest.fn().mockReturnValue(false),
+			helpers: { httpRequest: jest.fn(), requestWithAuthentication: jest.fn() },
+		};
+		(Wallet.fromSeed as jest.Mock).mockClear();
+	});
+
+	const withSeed = () =>
+		mockExecuteFunctions.getCredentials.mockResolvedValue({ seed: 'sEdTestSeed', baseUrl: 'https://api.example.com' });
+
+	const createParams = (extra: Record<string, any> = {}) => ({
+		operation: 'create',
+		offerTakerGetsType: 'xrp',
+		offerTakerGetsValue: '1.5',
+		offerTakerGetsXrpUnit: 'xrp',
+		offerTakerPaysType: 'token',
+		offerTakerPaysValue: '0.5',
+		offerTakerPaysCurrency: 'USD',
+		offerTakerPaysIssuer: ISSUER,
+		offerFlags: [],
+		offerCreateAdditionalFields: {},
+		offerWaitForValidation: true,
+		offerTransactionOptions: {},
+		...extra,
+	});
+
+	describe('create', () => {
+		it('places an offer, signs an autofilled transaction and reports status', async () => {
+			withSeed();
+			setParams(createParams({ offerFlags: ['passive'] }));
+			mockRpc(
+				txHandlers({
+					TransactionResult: 'tesSUCCESS',
+					AffectedNodes: [
+						{
+							CreatedNode: {
+								LedgerEntryType: 'Offer',
+								LedgerIndex: HASH64,
+								NewFields: { Account: ACCOUNT, Sequence: 5, TakerGets: '1500000', TakerPays: { currency: 'USD', issuer: ISSUER, value: '0.5' } },
+							},
+						},
+						{ ModifiedNode: { LedgerEntryType: 'AccountRoot', FinalFields: { Account: ACCOUNT, Balance: '99' }, PreviousFields: { Balance: '111' } } },
+					],
+				}),
+			);
+
+			const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
 
 			expect(result).toHaveLength(1);
-			expect(result[0].json.status).toBe('success');
+			expect(result[0].json.offerStatus).toBe('placed');
 			expect(result[0].json.validated).toBe(true);
-			expect(result[0].json.deliveredAmountXrp).toBe('1');
+			expect(result[0].json.hash).toBe('ABC123HASH');
+
+			const wallet = (Wallet.fromSeed as jest.Mock).mock.results[0].value;
+			const signedTx = wallet.sign.mock.calls[0][0];
+			expect(signedTx.TransactionType).toBe('OfferCreate');
+			expect(signedTx.TakerGets).toBe('1500000');
+			expect(signedTx.TakerPays).toEqual({ currency: 'USD', issuer: ISSUER, value: '0.5' });
+			expect(signedTx.Sequence).toBe(5);
+			expect(signedTx.Fee).toBe('12');
+			expect(signedTx.LastLedgerSequence).toBe(120);
+			expect(signedTx.Flags).toBe(0x00010000);
+
 			const call = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0];
 			expect(call.method).toBe('POST');
 			expect(call.url).toBe('https://api.example.com');
-			expect(call.body.method).toBe('submit');
+			expect(call.body.params[0].api_version).toBe(2);
 		});
 
-		it('autofills and signs transaction JSON locally without exposing the seed', async () => {
-			const { Wallet } = require('xrpl');
-			const wallet = Wallet.generate();
-			mockExecuteFunctions.getCredentials.mockResolvedValue({ baseUrl: 'https://api.example.com', seed: wallet.seed });
-			setParams({
-				operation: 'submit',
-				submitInputType: 'txJson',
-				txJson: JSON.stringify({ TransactionType: 'Payment', Destination: Wallet.generate().classicAddress, Amount: '1000000' }),
-				autofill: true,
-				waitForValidation: false,
-			});
-			mockRpc({
-				server_info: { status: 'success', info: { validated_ledger: { seq: 100, reserve_inc_xrp: 0.2 } } },
-				account_info: { status: 'success', account_data: { Sequence: 5 } },
-				fee: { status: 'success', drops: { base_fee: '10', open_ledger_fee: '10', median_fee: '5000', minimum_fee: '10' } },
-				submit: (params: any) => ({
-					status: 'success',
-					engine_result: 'tesSUCCESS',
-					tx_json: { ...require('xrpl').decode(params.tx_blob), hash: 'ABC' },
-					validated_ledger_index: 100,
+		it('hex-encodes long currency codes and converts expiration to Ripple time', async () => {
+			withSeed();
+			setParams(
+				createParams({
+					offerTakerPaysCurrency: 'SOLO',
+					offerCreateAdditionalFields: { expiration: '2030-01-01T00:00:00.000Z' },
 				}),
-			});
+			);
+			mockRpc(txHandlers({ TransactionResult: 'tesSUCCESS', AffectedNodes: [] }));
 
-			const result = await executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }]);
-
-			expect(result[0].json.status).toBe('submitted');
-			expect(result[0].json.transaction.Sequence).toBe(5);
-			expect(result[0].json.transaction.Fee).toBe('10');
-			expect(result[0].json.transaction.LastLedgerSequence).toBe(120);
-			expect(result[0].json.transaction.Account).toBe(wallet.classicAddress);
-			expect(JSON.stringify(result)).not.toContain(wallet.seed);
+			const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
+			const wallet = (Wallet.fromSeed as jest.Mock).mock.results[0].value;
+			const signedTx = wallet.sign.mock.calls[0][0];
+			expect(signedTx.TakerPays.currency).toBe('534F4C4F00000000000000000000000000000000');
+			expect(signedTx.Expiration).toBe(Math.floor(Date.parse('2030-01-01T00:00:00.000Z') / 1000) - 946684800);
+			expect(result[0].json.offerStatus).toBe('notFilled');
 		});
 
-		it('throws on a rejected (tem) engine result', async () => {
-			setParams({ operation: 'submit', submitInputType: 'txBlob', txBlob: 'ZZZ', waitForValidation: false });
-			await expect(executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow();
+		it('throws when the preliminary result is a tem code', async () => {
+			withSeed();
+			setParams(createParams());
+			mockRpc(txHandlers({}, 'temBAD_OFFER'));
+			await expect(executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('temBAD_OFFER');
 		});
 
-		it('returns error item when continueOnFail is enabled', async () => {
+		it('returns an error item for a validated tec result when continueOnFail is enabled', async () => {
+			withSeed();
 			mockExecuteFunctions.continueOnFail.mockReturnValue(true);
-			mockExecuteFunctions.getCredentials.mockResolvedValue({ baseUrl: 'https://api.example.com' });
-			setParams({
-				operation: 'submit',
-				submitInputType: 'txJson',
-				txJson: '{"TransactionType":"AccountSet"}',
-				waitForValidation: false,
-			});
-			const result = await executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }]);
-			expect(result[0].json.error).toContain('No wallet seed');
+			setParams(createParams());
+			mockRpc(txHandlers({ TransactionResult: 'tecUNFUNDED_OFFER', AffectedNodes: [] }));
+			const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
+			expect(result[0].json.error).toContain('tecUNFUNDED_OFFER');
+		});
+
+		it('rejects XRP as an issued currency code', async () => {
+			withSeed();
+			setParams(createParams({ offerTakerPaysCurrency: 'XRP' }));
+			await expect(executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('"XRP" cannot be used');
 		});
 	});
 
-	describe('submitMultisigned', () => {
-		const multisignedTx = {
-			TransactionType: 'AccountSet',
-			Account: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh',
-			Fee: '30',
-			Sequence: 2,
-			SigningPubKey: '',
-			Signers: [{ Signer: { Account: 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe', SigningPubKey: '02AB', TxnSignature: '3045' } }],
-		};
-
-		it('submits a multisigned transaction', async () => {
-			setParams({ operation: 'submitMultisigned', multisignedTxJson: multisignedTx, waitForValidation: false });
-			mockRpc({
-				submit_multisigned: { status: 'success', engine_result: 'tesSUCCESS', tx_json: { ...multisignedTx, hash: HASH } },
-			});
-			const result = await executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }]);
-			expect(result[0].json.hash).toBe(HASH);
-			const body = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body;
-			expect(body.method).toBe('submit_multisigned');
-			expect(body.params[0].tx_json.Signers).toHaveLength(1);
-		});
-
-		it('throws when Signers are missing', async () => {
-			setParams({
-				operation: 'submitMultisigned',
-				multisignedTxJson: { ...multisignedTx, Signers: [] },
-				waitForValidation: false,
-			});
-			await expect(executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('Signers');
-		});
-	});
-
-	describe('get', () => {
-		it('gets a transaction by hash', async () => {
-			setParams({ operation: 'get', lookupBy: 'hash', transactionHash: HASH });
-			mockRpc({
-				tx: {
-					status: 'success',
-					validated: true,
-					hash: HASH,
-					Fee: '12',
-					date: 0,
-					meta: { TransactionResult: 'tesSUCCESS', delivered_amount: '2500000' },
-				},
-			});
-			const result = await executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }]);
-			expect(result[0].json.validated).toBe(true);
-			expect(result[0].json.transactionResult).toBe('tesSUCCESS');
-			expect(result[0].json.deliveredAmountXrp).toBe('2.5');
-			expect(result[0].json.dateIso).toBe('2000-01-01T00:00:00.000Z');
-		});
-
-		it('throws on txnNotFound returned with HTTP 200', async () => {
-			setParams({ operation: 'get', lookupBy: 'hash', transactionHash: HASH });
-			mockRpc({ tx: { status: 'error', error: 'txnNotFound', error_message: 'Transaction not found.' } });
-			await expect(executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('txnNotFound');
-		});
-	});
-
-	describe('getInLedger', () => {
-		it('gets a transaction in a ledger', async () => {
-			setParams({ operation: 'getInLedger', txHash: HASH, ledgerSelector: 'ledgerIndex', ledgerIndex: '56865245' });
-			mockRpc({
-				transaction_entry: (params: any) => ({
-					status: 'success',
-					ledger_index: params.ledger_index,
-					tx_json: { hash: HASH, Fee: '10' },
-					metadata: { TransactionResult: 'tecNO_DST' },
+	describe('update', () => {
+		it('replaces an offer and detects fills and cancellation of the old offer', async () => {
+			withSeed();
+			setParams(createParams({ operation: 'update', offerOfferSequence: 3, offerUpdateAdditionalFields: {} }));
+			mockRpc(
+				txHandlers({
+					TransactionResult: 'tesSUCCESS',
+					AffectedNodes: [
+						{ DeletedNode: { LedgerEntryType: 'Offer', FinalFields: { Account: ACCOUNT, Sequence: 3 } } },
+						{
+							DeletedNode: {
+								LedgerEntryType: 'Offer',
+								FinalFields: { Account: OTHER, Sequence: 9, TakerGets: '0', TakerPays: '0' },
+								PreviousFields: { TakerGets: { currency: 'USD', issuer: ISSUER, value: '0.5' }, TakerPays: '1500000' },
+							},
+						},
+					],
 				}),
-			});
-			const result = await executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }]);
-			expect(result[0].json.ledger_index).toBe(56865245);
-			expect(result[0].json.successful).toBe(false);
+			);
+
+			const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
+			expect(result[0].json.offerStatus).toBe('filled');
+			expect(result[0].json.replacedOfferCancelled).toBe(true);
+			expect(result[0].json.crossedOffers).toBe(1);
+			const wallet = (Wallet.fromSeed as jest.Mock).mock.results[0].value;
+			expect(wallet.sign.mock.calls[0][0].OfferSequence).toBe(3);
 		});
 
-		it('throws on invalid hash', async () => {
-			setParams({ operation: 'getInLedger', txHash: 'bad', ledgerSelector: 'ledgerIndex', ledgerIndex: 'validated' });
-			await expect(executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('Invalid transaction hash');
+		it('throws when account_info returns an RPC error', async () => {
+			withSeed();
+			setParams(createParams({ operation: 'update', offerOfferSequence: 3 }));
+			mockRpc({ account_info: { status: 'error', error: 'actNotFound', error_message: 'Account not found.' } });
+			await expect(executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('actNotFound');
+		});
+	});
+
+	describe('delete', () => {
+		it('cancels an offer and confirms removal', async () => {
+			withSeed();
+			setParams({ operation: 'delete', offerOfferSequence: 7, offerWaitForValidation: true, offerTransactionOptions: {} });
+			mockRpc(
+				txHandlers({
+					TransactionResult: 'tesSUCCESS',
+					AffectedNodes: [{ DeletedNode: { LedgerEntryType: 'Offer', FinalFields: { Account: ACCOUNT, Sequence: 7 } } }],
+				}),
+			);
+			const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
+			expect(result[0].json.offerCancelled).toBe(true);
+			const wallet = (Wallet.fromSeed as jest.Mock).mock.results[0].value;
+			expect(wallet.sign.mock.calls[0][0]).toMatchObject({ TransactionType: 'OfferCancel', OfferSequence: 7 });
+		});
+
+		it('returns preliminary result when not waiting for validation', async () => {
+			withSeed();
+			setParams({ operation: 'delete', offerOfferSequence: 7, offerWaitForValidation: false, offerTransactionOptions: { fee: '15' } });
+			mockRpc(txHandlers({}, 'terQUEUED'));
+			const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
+			expect(result[0].json.validated).toBe(false);
+			expect(result[0].json.engine_result).toBe('terQUEUED');
+			expect(result[0].json.fee).toBe('15');
+		});
+
+		it('throws when no seed is configured', async () => {
+			setParams({ operation: 'delete', offerOfferSequence: 7, offerWaitForValidation: true, offerTransactionOptions: {} });
+			await expect(executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('No secret/seed');
 		});
 	});
 
 	describe('getAll', () => {
-		it('paginates with marker and filters by type', async () => {
-			setParams({
-				operation: 'getAll',
-				account: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh',
-				returnAll: true,
-				getAllOptions: { transactionTypeFilter: ['Payment'] },
-			});
+		it('lists account offers with expiration converted', async () => {
+			setParams({ operation: 'getAll', offerAccount: ACCOUNT, offerReturnAll: false, offerLimit: 50, offerLedgerIndex: 'validated', offerGetAllOptions: {} });
 			mockRpc({
-				account_tx: (params: any) =>
-					params.marker
-						? { status: 'success', transactions: [{ tx: { TransactionType: 'Payment' }, meta: { TransactionResult: 'tesSUCCESS' } }] }
-						: {
-								status: 'success',
-								marker: { ledger: 10, seq: 1 },
-								transactions: [
-									{ tx: { TransactionType: 'Payment' }, meta: { TransactionResult: 'tesSUCCESS' } },
-									{ tx: { TransactionType: 'TrustSet' }, meta: { TransactionResult: 'tesSUCCESS' } },
-								],
-							},
+				account_offers: (p: any) => {
+					expect(p).toMatchObject({ account: ACCOUNT, ledger_index: 'validated', limit: 50, api_version: 2 });
+					return {
+						status: 'success',
+						account: ACCOUNT,
+						offers: [{ seq: 5, taker_gets: '1000000', taker_pays: { currency: 'USD', issuer: ISSUER, value: '1' }, quality: '0.000001', expiration: 0 }],
+					};
+				},
 			});
-			const result = await executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }]);
-			expect(result).toHaveLength(2);
-			expect(mockExecuteFunctions.helpers.httpRequest).toHaveBeenCalledTimes(2);
+			const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
+			expect(result[0].json.count).toBe(1);
+			expect((result[0].json.offers as any[])[0].expiration_iso).toBe('2000-01-01T00:00:00.000Z');
+		});
+
+		it('paginates with returnAll', async () => {
+			setParams({ operation: 'getAll', offerAccount: ACCOUNT, offerReturnAll: true, offerLedgerIndex: 'validated', offerGetAllOptions: {} });
+			let call = 0;
+			mockRpc({
+				account_offers: () => {
+					call++;
+					return call === 1
+						? { status: 'success', account: ACCOUNT, ledger_index: 500, offers: [{ seq: 1 }], marker: 'next' }
+						: { status: 'success', account: ACCOUNT, ledger_index: 500, offers: [{ seq: 2 }] };
+				},
+			});
+			const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
+			expect(result[0].json.count).toBe(2);
 			const secondCall = mockExecuteFunctions.helpers.httpRequest.mock.calls[1][0];
-			expect(secondCall.body.params[0].marker).toEqual({ ledger: 10, seq: 1 });
+			expect(secondCall.body.params[0]).toMatchObject({ marker: 'next', ledger_index: 500 });
 		});
 
-		it('throws on actNotFound', async () => {
-			setParams({ operation: 'getAll', account: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh', returnAll: false, limit: 5 });
-			mockRpc({ account_tx: { status: 'error', error: 'actNotFound', error_message: 'Account not found.' } });
-			await expect(executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('actNotFound');
+		it('handles RPC errors returned with HTTP 200', async () => {
+			mockExecuteFunctions.continueOnFail.mockReturnValue(true);
+			setParams({ operation: 'getAll', offerAccount: ACCOUNT, offerReturnAll: false, offerLimit: 50, offerLedgerIndex: 'validated', offerGetAllOptions: {} });
+			mockRpc({ account_offers: { status: 'error', error: 'actNotFound', error_message: 'Account not found.' } });
+			const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
+			expect(result[0].json.error).toContain('actNotFound');
 		});
 	});
 
-	describe('getFee', () => {
-		it('returns fee levels with XRP conversions', async () => {
-			setParams({ operation: 'getFee' });
+	describe('get', () => {
+		it('gets an offer by owner and sequence', async () => {
+			setParams({ operation: 'get', offerLookupBy: 'ownerSequence', offerOwner: ACCOUNT, offerSeq: 5, offerLedgerIndex: 'validated' });
 			mockRpc({
-				fee: { status: 'success', drops: { base_fee: '10', median_fee: '5000', minimum_fee: '10', open_ledger_fee: '15' } },
+				ledger_entry: (p: any) => {
+					expect(p.offer).toEqual({ account: ACCOUNT, seq: 5 });
+					return { status: 'success', index: HASH64, node: { LedgerEntryType: 'Offer', Account: ACCOUNT, Sequence: 5 } };
+				},
 			});
-			const result = await executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }]);
-			expect(result[0].json.recommendedFeeDrops).toBe('15');
-			expect(result[0].json.feesXrp.median_fee).toBe('0.005');
+			const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
+			expect(result[0].json.index).toBe(HASH64);
 		});
 
-		it('throws when the HTTP request fails', async () => {
-			setParams({ operation: 'getFee' });
-			mockExecuteFunctions.helpers.httpRequest.mockRejectedValue(new Error('ECONNREFUSED'));
-			await expect(executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('ECONNREFUSED');
+		it('gets an offer by ledger object ID', async () => {
+			setParams({ operation: 'get', offerLookupBy: 'objectId', offerObjectId: HASH64, offerLedgerIndex: '12345' });
+			mockRpc({
+				ledger_entry: (p: any) => {
+					expect(p).toMatchObject({ index: HASH64, ledger_index: 12345 });
+					return { status: 'success', index: HASH64, node: { LedgerEntryType: 'Offer' } };
+				},
+			});
+			const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
+			expect((result[0].json.node as any).LedgerEntryType).toBe('Offer');
+		});
+
+		it('throws when the entry is not found', async () => {
+			setParams({ operation: 'get', offerLookupBy: 'ownerSequence', offerOwner: ACCOUNT, offerSeq: 5, offerLedgerIndex: 'validated' });
+			mockRpc({ ledger_entry: { status: 'error', error: 'entryNotFound', error_message: 'Entry not found.' } });
+			await expect(executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('entryNotFound');
 		});
 	});
 
-	describe('simulate', () => {
-		it('simulates an unsigned transaction', async () => {
+	describe('getOrderBook', () => {
+		it('reads an order book', async () => {
 			setParams({
-				operation: 'simulate',
-				simulateInputType: 'txJson',
-				simulateTxJson: { TransactionType: 'AccountSet', Account: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh' },
+				operation: 'getOrderBook',
+				offerBookTakerGetsType: 'xrp',
+				offerBookTakerPaysType: 'token',
+				offerBookTakerPaysCurrency: 'USD',
+				offerBookTakerPaysIssuer: ISSUER,
+				offerLedgerIndex: 'validated',
+				offerOrderBookOptions: { limit: 10, taker: ACCOUNT },
 			});
 			mockRpc({
-				simulate: { status: 'success', applied: false, engine_result: 'tesSUCCESS', meta: { TransactionResult: 'tesSUCCESS' } },
+				book_offers: (p: any) => {
+					expect(p.taker_gets).toEqual({ currency: 'XRP' });
+					expect(p.taker_pays).toEqual({ currency: 'USD', issuer: ISSUER });
+					expect(p.limit).toBe(10);
+					return { status: 'success', offers: [{ Account: OTHER, taker_gets_funded: '100' }] };
+				},
 			});
-			const result = await executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }]);
-			expect(result[0].json.simulated).toBe(true);
-			expect(result[0].json.successful).toBe(true);
+			const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
+			expect(result[0].json.count).toBe(1);
 		});
 
-		it('throws a helpful error when simulate is unsupported', async () => {
+		it('throws on HTTP failure', async () => {
 			setParams({
-				operation: 'simulate',
-				simulateInputType: 'txJson',
-				simulateTxJson: { TransactionType: 'AccountSet', Account: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh' },
+				operation: 'getOrderBook',
+				offerBookTakerGetsType: 'xrp',
+				offerBookTakerPaysType: 'token',
+				offerBookTakerPaysCurrency: 'USD',
+				offerBookTakerPaysIssuer: ISSUER,
+				offerLedgerIndex: 'validated',
+				offerOrderBookOptions: {},
 			});
-			mockRpc({ simulate: { status: 'error', error: 'unknownCmd', error_message: 'Unknown method.' } });
-			await expect(executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('unknownCmd');
+			mockExecuteFunctions.helpers.httpRequest.mockRejectedValue(new Error('connect ECONNREFUSED'));
+			await expect(executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('ECONNREFUSED');
 		});
 	});
 
-	it('throws on unknown operation', async () => {
-		setParams({ operation: 'doesNotExist' });
-		await expect(executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('Unknown operation');
+	describe('getBookChanges', () => {
+		it('gets book changes by ledger index', async () => {
+			setParams({ operation: 'getBookChanges', offerBookChangesLedgerBy: 'index', offerBookChangesLedgerIndex: 'validated' });
+			mockRpc({
+				book_changes: { status: 'success', type: 'bookChanges', ledger_index: 900, changes: [{ currency_a: 'XRP_drops', open: '1', high: '2', low: '0.5', close: '1.5' }] },
+			});
+			const result = await executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }]);
+			expect((result[0].json.changes as any[]).length).toBe(1);
+		});
+
+		it('rejects an invalid ledger hash', async () => {
+			setParams({ operation: 'getBookChanges', offerBookChangesLedgerBy: 'hash', offerBookChangesLedgerHash: 'xyz' });
+			await expect(executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('Ledger Hash');
+		});
+
+		it('throws when the server returns an error', async () => {
+			setParams({ operation: 'getBookChanges', offerBookChangesLedgerBy: 'index', offerBookChangesLedgerIndex: '1' });
+			mockRpc({ book_changes: { status: 'error', error: 'lgrNotFound', error_message: 'ledgerNotFound' } });
+			await expect(executeOfferOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow('lgrNotFound');
+		});
 	});
+});
+
+jest.mock('xrpl');
+
+describe('NFToken Resource', () => {
+	let mockExecuteFunctions: any;
+	let walletMock: any;
+
+	const NFT_ID = '00080000' + 'B'.repeat(56);
+	const SELL_OFFER_ID = 'C'.repeat(64);
+	const BUY_OFFER_ID = 'D'.repeat(64);
+	const OWNER = 'rPEPPER7kfTD9w2To4CQk6UCfuHM9c6GDY';
+	const ACCOUNT = 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh';
+
+	const setParams = (params: Record<string, any>): void => {
+		mockExecuteFunctions.getNodeParameter.mockImplementation(
+			(name: string, _i: number, fallback?: any) => (name in params ? params[name] : fallback),
+		);
+	};
+
+	const mockRpc = (handlers: Record<string, any>): void => {
+		mockExecuteFunctions.helpers.httpRequest.mockImplementation(async (opts: any) => {
+			const method = opts.body.method;
+			if (!(method in handlers)) throw new Error('Unexpected RPC method ' + method);
+			const handler = handlers[method];
+			return { result: typeof handler === 'function' ? handler(opts.body.params[0]) : handler };
+		});
+	};
+
+	const txHandlers = (metaExtra: Record<string, any> = {}, overrides: Record<string, any> = {}): Record<string, any> => ({
+		account_info: { account_data: { Account: ACCOUNT, Sequence: 5 }, ledger_current_index: 100, status: 'success' },
+		fee: { drops: { base_fee: '10', open_ledger_fee: '12', minimum_fee: '10' }, status: 'success' },
+		submit: { engine_result: 'tesSUCCESS', engine_result_message: 'The transaction was applied.', tx_json: { hash: 'ABC' }, status: 'success' },
+		tx: {
+			validated: true,
+			hash: 'ABC',
+			ledger_index: 101,
+			tx_json: {},
+			meta: { TransactionResult: 'tesSUCCESS', ...metaExtra },
+			status: 'success',
+		},
+		...overrides,
+	});
+
+	const run = async (): Promise<any> =>
+		(executeNFTokenOperations as any).call(mockExecuteFunctions, [{ json: {} }]);
+
+	beforeEach(() => {
+		mockExecuteFunctions = {
+			getNodeParameter: jest.fn(),
+			getCredentials: jest.fn().mockResolvedValue({ apiKey: 'test-key', baseUrl: 'https://api.example.com' }),
+			getInputData: jest.fn().mockReturnValue([{ json: {} }]),
+			getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
+			continueOnFail: jest.fn().mockReturnValue(false),
+			helpers: { httpRequest: jest.fn(), requestWithAuthentication: jest.fn() },
+		};
+		mockExecuteFunctions.getCredentials.mockResolvedValue({
+			apiKey: 'test-key',
+			baseUrl: 'https://api.example.com',
+			seed: 'sEdTestSeedValue',
+		});
+		walletMock = {
+			address: ACCOUNT,
+			sign: jest.fn().mockReturnValue({ tx_blob: 'DEADBEEF', hash: 'ABC' }),
+		};
+		((Wallet as any).fromSeed as jest.Mock).mockReset();
+		((Wallet as any).fromSeed as jest.Mock).mockReturnValue(walletMock);
+	});
+
+	// ---------- create ----------
+	it('create: mints an NFT and returns the NFTokenID from meta', async () => {
+		setParams({
+			operation: 'create',
+			nftokenTaxon: 0,
+			nftMintFields: { uri: 'ipfs://abc', flags: [8, 1], transferFee: 500 },
+			nftWaitForValidation: true,
+		});
+		mockRpc(txHandlers({ nftoken_id: NFT_ID }));
+		const result = await run();
+		expect(result).toHaveLength(1);
+		expect(result[0].json.nftokenId).toBe(NFT_ID);
+		expect(result[0].json.status).toBe('success');
+		expect(walletMock.sign).toHaveBeenCalledWith(
+			expect.objectContaining({
+				TransactionType: 'NFTokenMint',
+				NFTokenTaxon: 0,
+				Flags: 9,
+				TransferFee: 500,
+				URI: Buffer.from('ipfs://abc', 'utf8').toString('hex').toUpperCase(),
+				Sequence: 5,
+				Fee: '12',
+				LastLedgerSequence: 120,
+				Account: ACCOUNT,
+			}),
+		);
+		const body = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body;
+		expect(body.params[0].api_version).toBe(2);
+	});
+
+	it('create: rejects a transfer fee without the transferable flag', async () => {
+		setParams({ operation: 'create', nftokenTaxon: 1, nftMintFields: { transferFee: 1000 } });
+		mockRpc(txHandlers());
+		await expect(run()).rejects.toThrow(/Transferable/);
+	});
+
+	// ---------- update ----------
+	it('update: submits NFTokenModify with a hex URI', async () => {
+		setParams({ operation: 'update', nftokenId: NFT_ID, nftUpdateFields: { uri: 'AABB', uriFormat: 'hex' } });
+		mockRpc(txHandlers());
+		const result = await run();
+		expect(result[0].json.validated).toBe(true);
+		expect(walletMock.sign).toHaveBeenCalledWith(
+			expect.objectContaining({ TransactionType: 'NFTokenModify', NFTokenID: NFT_ID, URI: 'AABB' }),
+		);
+	});
+
+	it('update: throws when the submit engine result is tem*', async () => {
+		setParams({ operation: 'update', nftokenId: NFT_ID, nftUpdateFields: { uri: 'x' } });
+		mockRpc(
+			txHandlers({}, {
+				submit: { engine_result: 'temDISABLED', engine_result_message: 'The transaction requires logic that is currently disabled.', status: 'success' },
+			}),
+		);
+		await expect(run()).rejects.toThrow(/temDISABLED/);
+	});
+
+	// ---------- delete ----------
+	it('delete: burns an NFT', async () => {
+		setParams({ operation: 'delete', nftokenId: NFT_ID, nftBurnFields: { owner: OWNER } });
+		mockRpc(txHandlers());
+		const result = await run();
+		expect(result[0].json.transactionResult).toBe('tesSUCCESS');
+		expect(walletMock.sign).toHaveBeenCalledWith(
+			expect.objectContaining({ TransactionType: 'NFTokenBurn', NFTokenID: NFT_ID, Owner: OWNER }),
+		);
+	});
+
+	it('delete: throws on a tec* validated result', async () => {
+		setParams({ operation: 'delete', nftokenId: NFT_ID });
+		mockRpc(
+			txHandlers({}, {
+				tx: { validated: true, hash: 'ABC', ledger_index: 101, tx_json: {}, meta: { TransactionResult: 'tecNO_PERMISSION' }, status: 'success' },
+			}),
+		);
+		await expect(run()).rejects.toThrow(/tecNO_PERMISSION/);
+	});
+
+	// ---------- getAll ----------
+	it('getAll: lists owned NFTs as separate items', async () => {
+		setParams({ operation: 'getAll', nftAccount: ACCOUNT, returnAll: false, limit: 50 });
+		mockRpc({
+			account_nfts: { account: ACCOUNT, account_nfts: [{ NFTokenID: NFT_ID }, { NFTokenID: 'E'.repeat(64) }], status: 'success' },
+		});
+		const result = await run();
+		expect(result).toHaveLength(2);
+		expect(result[0].json.NFTokenID).toBe(NFT_ID);
+		const params = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.params[0];
+		expect(params).toEqual(expect.objectContaining({ account: ACCOUNT, ledger_index: 'validated', limit: 50 }));
+	});
+
+	it('getAll: follows markers when returnAll is true', async () => {
+		setParams({ operation: 'getAll', nftAccount: ACCOUNT, returnAll: true });
+		mockRpc({
+			account_nfts: (p: any) =>
+				p.marker
+					? { account_nfts: [{ NFTokenID: 'E'.repeat(64) }], status: 'success' }
+					: { account_nfts: [{ NFTokenID: NFT_ID }], marker: 'M1', status: 'success' },
+		});
+		const result = await run();
+		expect(result).toHaveLength(2);
+	});
+
+	it('getAll: throws on an RPC error in the body', async () => {
+		setParams({ operation: 'getAll', nftAccount: ACCOUNT });
+		mockRpc({ account_nfts: { status: 'error', error: 'actNotFound', error_message: 'Account not found.' } });
+		await expect(run()).rejects.toThrow(/actNotFound/);
+	});
+
+	// ---------- get ----------
+	it('get: returns nft_info', async () => {
+		setParams({ operation: 'get', nftokenId: NFT_ID });
+		mockRpc({ nft_info: { nft_id: NFT_ID, owner: OWNER, is_burned: false, status: 'success' } });
+		const result = await run();
+		expect(result[0].json.owner).toBe(OWNER);
+	});
+
+	it('get: explains Clio-only requirement on unknownCmd', async () => {
+		setParams({ operation: 'get', nftokenId: NFT_ID });
+		mockRpc({ nft_info: { status: 'error', error: 'unknownCmd', error_message: 'Unknown method.' } });
+		await expect(run()).rejects.toThrow(/Clio/);
+	});
+
+	// ---------- getHistory ----------
+	it('getHistory: returns transactions', async () => {
+		setParams({ operation: 'getHistory', nftokenId: NFT_ID, returnAll: false, limit: 10, nftHistoryOptions: { forward: true } });
+		mockRpc({ nft_history: { nft_id: NFT_ID, transactions: [{ hash: 'H1' }, { hash: 'H2' }], status: 'success' } });
+		const result = await run();
+		expect(result).toHaveLength(2);
+		const params = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.params[0];
+		expect(params).toEqual(expect.objectContaining({ nft_id: NFT_ID, ledger_index_min: -1, ledger_index_max: -1, forward: true, limit: 10 }));
+	});
+
+	it('getHistory: throws on error', async () => {
+		setParams({ operation: 'getHistory', nftokenId: NFT_ID });
+		mockRpc({ nft_history: { status: 'error', error: 'objectNotFound', error_message: 'NFT not found' } });
+		await expect(run()).rejects.toThrow(/objectNotFound/);
+	});
+
+	// ---------- getByIssuer ----------
+	it('getByIssuer: lists NFTs by issuer and taxon (raw output)', async () => {
+		setParams({
+			operation: 'getByIssuer',
+			nftIssuer: ACCOUNT,
+			returnAll: false,
+			limit: 20,
+			nftIssuerFilters: { nftTaxon: 7 },
+			nftListOptions: { outputMode: 'raw' },
+		});
+		mockRpc({ nfts_by_issuer: { issuer: ACCOUNT, nfts: [{ nft_id: NFT_ID }], marker: 'NEXT', status: 'success' } });
+		const result = await run();
+		expect(result).toHaveLength(1);
+		expect(result[0].json.marker).toBe('NEXT');
+		const params = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.params[0];
+		expect(params.nft_taxon).toBe(7);
+	});
+
+	it('getByIssuer: rejects invalid issuer address', async () => {
+		setParams({ operation: 'getByIssuer', nftIssuer: 'not-an-address' });
+		await expect(run()).rejects.toThrow(/not a valid XRPL classic address/);
+	});
+
+	// ---------- createOffer ----------
+	it('createOffer: creates a sell offer in XRP converted to drops', async () => {
+		setParams({
+			operation: 'createOffer',
+			nftokenId: NFT_ID,
+			nftOfferType: 'sell',
+			nftAmountType: 'xrp',
+			nftAmountValue: '1.5',
+			nftOfferFields: { expiration: '2030-01-01T00:00:00Z' },
+		});
+		mockRpc(txHandlers({ offer_id: SELL_OFFER_ID }));
+		const result = await run();
+		expect(result[0].json.offerId).toBe(SELL_OFFER_ID);
+		expect(walletMock.sign).toHaveBeenCalledWith(
+			expect.objectContaining({
+				TransactionType: 'NFTokenCreateOffer',
+				Amount: '1500000',
+				Flags: 1,
+				Expiration: Math.floor(new Date('2030-01-01T00:00:00Z').getTime() / 1000) - 946684800,
+			}),
+		);
+	});
+
+	it('createOffer: requires Owner for buy offers', async () => {
+		setParams({ operation: 'createOffer', nftokenId: NFT_ID, nftOfferType: 'buy', nftAmountType: 'drops', nftAmountValue: '100', nftOfferOwner: '' });
+		mockRpc(txHandlers());
+		await expect(run()).rejects.toThrow(/Owner is required/);
+	});
+
+	// ---------- acceptOffer ----------
+	it('acceptOffer: brokers a sale with a fee', async () => {
+		setParams({
+			operation: 'acceptOffer',
+			nftAcceptMode: 'broker',
+			nftSellOfferId: SELL_OFFER_ID,
+			nftBuyOfferId: BUY_OFFER_ID,
+			nftBrokerFeeType: 'drops',
+			nftBrokerFeeValue: '1000',
+		});
+		mockRpc(txHandlers({ nftoken_id: NFT_ID }));
+		const result = await run();
+		expect(result[0].json.nftokenId).toBe(NFT_ID);
+		expect(walletMock.sign).toHaveBeenCalledWith(
+			expect.objectContaining({
+				TransactionType: 'NFTokenAcceptOffer',
+				NFTokenSellOffer: SELL_OFFER_ID,
+				NFTokenBuyOffer: BUY_OFFER_ID,
+				NFTokenBrokerFee: '1000',
+			}),
+		);
+	});
+
+	it('acceptOffer: returns error item when continueOnFail is enabled', async () => {
+		mockExecuteFunctions.continueOnFail.mockReturnValue(true);
+		setParams({ operation: 'acceptOffer', nftAcceptMode: 'sell', nftSellOfferId: SELL_OFFER_ID });
+		mockRpc(
+			txHandlers({}, {
+				tx: { validated: true, hash: 'ABC', ledger_index: 101, tx_json: {}, meta: { TransactionResult: 'tecINSUFFICIENT_FUNDS' }, status: 'success' },
+			}),
+		);
+		const result = await run();
+		expect(result[0].json.error).toMatch(/tecINSUFFICIENT_FUNDS/);
+	});
+
+	// ---------- cancelOffer ----------
+	it('cancelOffer: cancels multiple offers', async () => {
+		setParams({ operation: 'cancelOffer', nftOfferIds: `${SELL_OFFER_ID}, ${BUY_OFFER_ID}`, nftWaitForValidation: false });
+		mockRpc(txHandlers());
+		const result = await run();
+		expect(result[0].json.status).toBe('submitted');
+		expect(walletMock.sign).toHaveBeenCalledWith(
+			expect.objectContaining({ TransactionType: 'NFTokenCancelOffer', NFTokenOffers: [SELL_OFFER_ID, BUY_OFFER_ID] }),
+		);
+	});
+
+	it('cancelOffer: rejects invalid offer IDs', async () => {
+		setParams({ operation: 'cancelOffer', nftOfferIds: 'not-a-hash' });
+		mockRpc(txHandlers());
+		await expect(run()).rejects.toThrow(/64-character hex/);
+	});
+
+	// ---------- getSellOffers ----------
+	it('getSellOffers: lists sell offers', async () => {
+		setParams({ operation: 'getSellOffers', nftokenId: NFT_ID, returnAll: false, limit: 50 });
+		mockRpc({ nft_sell_offers: { nft_id: NFT_ID, offers: [{ nft_offer_index: SELL_OFFER_ID, amount: '1000000' }], status: 'success' } });
+		const result = await run();
+		expect(result).toHaveLength(1);
+		expect(result[0].json.nft_offer_index).toBe(SELL_OFFER_ID);
+	});
+
+	it('getSellOffers: treats objectNotFound as no offers', async () => {
+		setParams({ operation: 'getSellOffers', nftokenId: NFT_ID });
+		mockRpc({ nft_sell_offers: { status: 'error', error: 'objectNotFound', error_message: 'The requested object was not found.' } });
+		const result = await run();
+		expect(result).toHaveLength(0);
+	});
+
+	// ---------- getBuyOffers ----------
+	it('getBuyOffers: lists buy offers', async () => {
+		setParams({ operation: 'getBuyOffers', nftokenId: NFT_ID, returnAll: false, limit: 50 });
+		mockRpc({ nft_buy_offers: { nft_id: NFT_ID, offers: [{ nft_offer_index: BUY_OFFER_ID, owner: OWNER }], status: 'success' } });
+		const result = await run();
+		expect(result[0].json.owner).toBe(OWNER);
+		expect(mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.method).toBe('nft_buy_offers');
+	});
+
+	it('getBuyOffers: throws on server error', async () => {
+		setParams({ operation: 'getBuyOffers', nftokenId: NFT_ID });
+		mockRpc({ nft_buy_offers: { status: 'error', error: 'invalidParams', error_message: 'Invalid parameters.' } });
+		await expect(run()).rejects.toThrow(/invalidParams/);
+	});
+});
+
+// jest.mock('xrpl') must stay at the top level (single mock per module when files are merged).
+// executeEscrowOperations is provided by the node module imported by the test harness.
+jest.mock('xrpl');
+
+describe('Escrow Resource', () => {
+  let mockExecuteFunctions: any;
+  let mockWallet: any;
+
+  const OWNER = 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh';
+  const DEST = 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe';
+
+  const rpcOk = (result: any) => ({ result: { status: 'success', ...result } });
+  const rpcErr = (error: string, message: string) => ({ result: { status: 'error', error, error_message: message } });
+
+  const setParams = (params: { [key: string]: any }) => {
+    mockExecuteFunctions.getNodeParameter.mockImplementation(
+      (name: string, _i: number, def?: any) => (name in params ? params[name] : def),
+    );
+  };
+
+  const bodyOf = (callIndex: number) => mockExecuteFunctions.helpers.httpRequest.mock.calls[callIndex][0].body;
+
+  beforeEach(() => {
+    mockExecuteFunctions = {
+      getNodeParameter: jest.fn(),
+      getCredentials: jest.fn().mockResolvedValue({ apiKey: 'test-key', baseUrl: 'https://api.example.com' }),
+      getInputData: jest.fn().mockReturnValue([{ json: {} }]),
+      getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
+      continueOnFail: jest.fn().mockReturnValue(false),
+      helpers: { httpRequest: jest.fn(), requestWithAuthentication: jest.fn() },
+    };
+    mockWallet = {
+      address: OWNER,
+      classicAddress: OWNER,
+      sign: jest.fn().mockReturnValue({ tx_blob: 'SIGNEDBLOB', hash: 'TXHASH' }),
+    };
+    (Wallet.fromSeed as unknown as jest.Mock).mockReset();
+    (Wallet.fromSeed as unknown as jest.Mock).mockReturnValue(mockWallet);
+  });
+
+  describe('create', () => {
+    it('creates a time-based XRP escrow, converting XRP to drops and dates to the Ripple Epoch', async () => {
+      mockExecuteFunctions.getCredentials.mockResolvedValue({ network: 'testnet', seed: 'sEdTESTSEED' });
+      setParams({
+        operation: 'create',
+        escrowDestination: DEST,
+        escrowAmountType: 'xrp',
+        escrowAmount: '1.5',
+        escrowAmountUnit: 'xrp',
+        escrowCreateFields: { finishAfter: '2030-01-01T00:00:00.000Z', cancelAfter: '2030-01-02T00:00:00.000Z' },
+        escrowWaitForValidation: true,
+      });
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce(rpcOk({ account_data: { Flags: 0 }, account_flags: { requireDestinationTag: false } }))
+        .mockResolvedValueOnce(rpcOk({ account_data: { Sequence: 5 } }))
+        .mockResolvedValueOnce(rpcOk({ drops: { base_fee: '10', open_ledger_fee: '10' } }))
+        .mockResolvedValueOnce(rpcOk({ ledger_current_index: 100 }))
+        .mockResolvedValueOnce(rpcOk({ engine_result: 'tesSUCCESS', engine_result_message: 'ok', tx_json: { hash: 'TXHASH' } }))
+        .mockResolvedValueOnce(rpcOk({ validated: true, ledger_index: 101, meta: { TransactionResult: 'tesSUCCESS' }, tx_json: {} }));
+
+      const result = await executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+      expect(result).toHaveLength(1);
+      expect(result[0].json.transactionResult).toBe('tesSUCCESS');
+      expect(result[0].json.validated).toBe(true);
+      expect(result[0].json.escrow.offerSequence).toBe(5);
+
+      const signedTx = mockWallet.sign.mock.calls[0][0];
+      expect(signedTx.TransactionType).toBe('EscrowCreate');
+      expect(signedTx.Amount).toBe('1500000');
+      expect(signedTx.FinishAfter).toBe(946771200);
+      expect(signedTx.CancelAfter).toBe(946771200 + 86400);
+      expect(signedTx.Sequence).toBe(5);
+      expect(signedTx.Fee).toBe('10');
+      expect(signedTx.LastLedgerSequence).toBe(120);
+
+      const call = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0];
+      expect(call.method).toBe('POST');
+      expect(call.url).toBe('https://s.altnet.rippletest.net:51234/');
+      expect(bodyOf(4)).toEqual({ method: 'submit', params: [{ api_version: 2, tx_blob: 'SIGNEDBLOB' }] });
+    });
+
+    it('rejects when neither Finish After nor Condition is provided', async () => {
+      mockExecuteFunctions.getCredentials.mockResolvedValue({ network: 'testnet', seed: 'sEdTESTSEED' });
+      setParams({
+        operation: 'create',
+        escrowDestination: DEST,
+        escrowAmountType: 'xrp',
+        escrowAmount: '1',
+        escrowCreateFields: {},
+      });
+      await expect(executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(
+        /Finish After and\/or Condition/,
+      );
+      expect(mockExecuteFunctions.helpers.httpRequest).not.toHaveBeenCalled();
+    });
+
+    it('throws on tem* preliminary results', async () => {
+      mockExecuteFunctions.getCredentials.mockResolvedValue({ network: 'testnet', seed: 'sEdTESTSEED' });
+      setParams({
+        operation: 'create',
+        escrowDestination: DEST,
+        escrowAmountType: 'xrp',
+        escrowAmount: '1',
+        escrowCreateFields: { finishAfter: '2030-01-01T00:00:00.000Z' },
+      });
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce(rpcOk({ account_data: { Flags: 0 } }))
+        .mockResolvedValueOnce(rpcOk({ account_data: { Sequence: 5 } }))
+        .mockResolvedValueOnce(rpcOk({ drops: { base_fee: '10', open_ledger_fee: '10' } }))
+        .mockResolvedValueOnce(rpcOk({ ledger_current_index: 100 }))
+        .mockResolvedValueOnce(rpcOk({ engine_result: 'temBAD_AMOUNT', engine_result_message: 'Bad amount' }));
+      await expect(executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/temBAD_AMOUNT/);
+    });
+  });
+
+  describe('finish', () => {
+    it('finishes a conditional escrow with an increased fee', async () => {
+      mockExecuteFunctions.getCredentials.mockResolvedValue({ network: 'testnet', seed: 'sEdTESTSEED' });
+      const fulfillment = 'A0228020' + '00'.repeat(32); // 36 bytes
+      const condition = 'A0258020' + 'AB'.repeat(32) + '810120';
+      setParams({
+        operation: 'finish',
+        escrowOwner: OWNER,
+        escrowOfferSequence: 7,
+        escrowFinishFields: { condition, fulfillment },
+        escrowWaitForValidation: true,
+      });
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce(rpcOk({ account_data: { Sequence: 9 } }))
+        .mockResolvedValueOnce(rpcOk({ drops: { base_fee: '10', open_ledger_fee: '10' } }))
+        .mockResolvedValueOnce(rpcOk({ ledger_current_index: 200 }))
+        .mockResolvedValueOnce(rpcOk({ engine_result: 'tesSUCCESS' }))
+        .mockResolvedValueOnce(rpcOk({ validated: true, ledger_index: 201, meta: { TransactionResult: 'tesSUCCESS' } }));
+
+      const result = await executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }]);
+      const signedTx = mockWallet.sign.mock.calls[0][0];
+      expect(signedTx.TransactionType).toBe('EscrowFinish');
+      expect(signedTx.Owner).toBe(OWNER);
+      expect(signedTx.OfferSequence).toBe(7);
+      expect(signedTx.Fulfillment).toBe(fulfillment);
+      expect(signedTx.Fee).toBe('360');
+      expect(result[0].json.transactionResult).toBe('tesSUCCESS');
+    });
+
+    it('rejects a Condition without a Fulfillment', async () => {
+      mockExecuteFunctions.getCredentials.mockResolvedValue({ network: 'testnet', seed: 'sEdTESTSEED' });
+      setParams({
+        operation: 'finish',
+        escrowOwner: OWNER,
+        escrowOfferSequence: 7,
+        escrowFinishFields: { condition: 'A0258020' + 'AB'.repeat(32) + '810120' },
+      });
+      await expect(executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(
+        /Condition and Fulfillment must be provided together/,
+      );
+    });
+  });
+
+  describe('delete', () => {
+    it('submits an EscrowCancel without waiting for validation', async () => {
+      mockExecuteFunctions.getCredentials.mockResolvedValue({ network: 'testnet', seed: 'sEdTESTSEED' });
+      setParams({ operation: 'delete', escrowOwner: OWNER, escrowOfferSequence: 7, escrowWaitForValidation: false });
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce(rpcOk({ account_data: { Sequence: 9 } }))
+        .mockResolvedValueOnce(rpcOk({ drops: { base_fee: '10', open_ledger_fee: '12' } }))
+        .mockResolvedValueOnce(rpcOk({ ledger_current_index: 300 }))
+        .mockResolvedValueOnce(rpcOk({ engine_result: 'terQUEUED', engine_result_message: 'Queued' }));
+
+      const result = await executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }]);
+      expect(mockWallet.sign.mock.calls[0][0].TransactionType).toBe('EscrowCancel');
+      expect(result[0].json.status).toBe('submitted');
+      expect(result[0].json.engineResult).toBe('terQUEUED');
+      expect(result[0].json.hash).toBe('TXHASH');
+      expect(mockExecuteFunctions.helpers.httpRequest).toHaveBeenCalledTimes(4);
+    });
+
+    it('throws when the validated result is a tec code', async () => {
+      mockExecuteFunctions.getCredentials.mockResolvedValue({ network: 'testnet', seed: 'sEdTESTSEED' });
+      setParams({ operation: 'delete', escrowOwner: OWNER, escrowOfferSequence: 7, escrowWaitForValidation: true });
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce(rpcOk({ account_data: { Sequence: 9 } }))
+        .mockResolvedValueOnce(rpcOk({ drops: { base_fee: '10', open_ledger_fee: '10' } }))
+        .mockResolvedValueOnce(rpcOk({ ledger_current_index: 300 }))
+        .mockResolvedValueOnce(rpcOk({ engine_result: 'tecNO_PERMISSION' }))
+        .mockResolvedValueOnce(rpcOk({ validated: true, ledger_index: 301, meta: { TransactionResult: 'tecNO_PERMISSION' } }));
+      await expect(executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/tecNO_PERMISSION/);
+    });
+  });
+
+  describe('getAll', () => {
+    it('paginates through all escrows using the marker and a fixed ledger', async () => {
+      setParams({ operation: 'getAll', escrowAccount: OWNER, escrowReturnAll: true, escrowGetAllOptions: {} });
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce(rpcOk({ account_objects: [{ LedgerEntryType: 'Escrow', Amount: '1000000', FinishAfter: 946771200 }], marker: 'm1', ledger_index: 500 }))
+        .mockResolvedValueOnce(rpcOk({ account_objects: [{ LedgerEntryType: 'Escrow', Amount: '2500000' }], ledger_index: 500 }));
+
+      const result = await executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }]);
+      expect(result).toHaveLength(2);
+      expect(result[0].json.amountXrp).toBe('1');
+      expect(result[0].json.finishAfterIso).toBe('2030-01-01T00:00:00.000Z');
+      expect(result[1].json.amountXrp).toBe('2.5');
+      expect(bodyOf(0).params[0]).toMatchObject({ account: OWNER, type: 'escrow', ledger_index: 'validated', api_version: 2 });
+      expect(bodyOf(1).params[0]).toMatchObject({ marker: 'm1', ledger_index: 500 });
+      expect(mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].url).toBe('https://api.example.com/');
+    });
+
+    it('surfaces JSON-RPC errors returned with HTTP 200', async () => {
+      setParams({ operation: 'getAll', escrowAccount: OWNER, escrowReturnAll: false, escrowLimit: 10 });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(rpcErr('actNotFound', 'Account not found.'));
+      await expect(executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/actNotFound/);
+    });
+  });
+
+  describe('get', () => {
+    it('gets an escrow by owner and sequence', async () => {
+      setParams({ operation: 'get', escrowLookupBy: 'ownerSequence', escrowGetOwner: OWNER, escrowGetSequence: 7 });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(
+        rpcOk({ node: { LedgerEntryType: 'Escrow', Account: OWNER, Amount: '1000000' }, index: 'ABC', ledger_index: 900, validated: true }),
+      );
+      const result = await executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }]);
+      expect(bodyOf(0)).toEqual({
+        method: 'ledger_entry',
+        params: [{ api_version: 2, ledger_index: 'validated', escrow: { owner: OWNER, seq: 7 } }],
+      });
+      expect(result[0].json.LedgerEntryType).toBe('Escrow');
+      expect(result[0].json.ledgerEntryIndex).toBe('ABC');
+      expect(result[0].json.validated).toBe(true);
+    });
+
+    it('throws on entryNotFound', async () => {
+      setParams({ operation: 'get', escrowLookupBy: 'ownerSequence', escrowGetOwner: OWNER, escrowGetSequence: 7 });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValueOnce(rpcErr('entryNotFound', 'Entry not found.'));
+      await expect(executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }])).rejects.toThrow(/entryNotFound/);
+    });
+
+    it('returns an error item when continueOnFail is enabled', async () => {
+      mockExecuteFunctions.continueOnFail.mockReturnValue(true);
+      setParams({ operation: 'get', escrowLookupBy: 'objectId', escrowObjectId: 'not-hex' });
+      const result = await executeEscrowOperations.call(mockExecuteFunctions, [{ json: {} }]);
+      expect(result).toHaveLength(1);
+      expect(result[0].json.error).toMatch(/hex/);
+      expect(mockExecuteFunctions.helpers.httpRequest).not.toHaveBeenCalled();
+    });
+  });
+});
+
+jest.mock('xrpl');
+
+// executeTransactionOperations is expected to be in scope (exported from the node file under test).
+
+describe('Transaction Resource', () => {
+  let mockExecuteFunctions: any;
+  let params: Record<string, any>;
+
+  const HASH = 'C53ECF838647FA5A4C780377025FEC7999AB4182590510CA461444B207AB74A9';
+
+  const mockRpc = (handlers: Record<string, any>) => {
+    mockExecuteFunctions.helpers.httpRequest.mockImplementation(async (opts: any) => {
+      const method = opts.body.method;
+      const handler = handlers[method];
+      if (handler === undefined) {
+        throw new Error('Unexpected method ' + method);
+      }
+      return typeof handler === 'function' ? handler(opts.body.params[0]) : handler;
+    });
+  };
+
+  const run = async () =>
+    executeTransactionOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+  beforeEach(() => {
+    params = {};
+    mockExecuteFunctions = {
+      getNodeParameter: jest.fn(),
+      getCredentials: jest.fn().mockResolvedValue({ apiKey: 'test-key', baseUrl: 'https://api.example.com' }),
+      getInputData: jest.fn().mockReturnValue([{ json: {} }]),
+      getNode: jest.fn().mockReturnValue({ name: 'Test Node' }),
+      continueOnFail: jest.fn().mockReturnValue(false),
+      helpers: { httpRequest: jest.fn(), requestWithAuthentication: jest.fn() },
+    };
+    mockExecuteFunctions.getNodeParameter.mockImplementation(
+      (name: string, _i: number, fallback?: any) => (params[name] !== undefined ? params[name] : fallback),
+    );
+  });
+
+  describe('submit', () => {
+    it('submits a signed blob and waits for validation', async () => {
+      params = {
+        operation: 'submit',
+        submitMode: 'txBlob',
+        tx_blob: 'ABCDEF0123',
+        fail_hard: false,
+        waitForValidation: true,
+        validationTimeoutSeconds: 5,
+        submitPollIntervalMs: 100,
+      };
+      mockRpc({
+        submit: { result: { status: 'success', engine_result: 'tesSUCCESS', engine_result_code: 0, tx_json: { hash: HASH, LastLedgerSequence: 100 } } },
+        tx: { result: { status: 'success', validated: true, ledger_index: 95, hash: HASH, meta: { TransactionResult: 'tesSUCCESS', delivered_amount: '1000000' }, tx_json: { LastLedgerSequence: 100 } } },
+      });
+      const result = await run();
+      expect(result).toHaveLength(1);
+      expect(result[0].json.hash).toBe(HASH);
+      expect(result[0].json.validated).toBe(true);
+      expect(result[0].json.TransactionResult).toBe('tesSUCCESS');
+      expect(result[0].json.delivered_amount).toBe('1000000');
+      const submitCall = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0];
+      expect(submitCall.method).toBe('POST');
+      expect(submitCall.url).toBe('https://api.example.com/');
+      expect(submitCall.body).toEqual({ method: 'submit', params: [{ tx_blob: 'ABCDEF0123', fail_hard: false, api_version: 2 }] });
+    });
+
+    it('autofills, signs and submits transaction JSON', async () => {
+      mockExecuteFunctions.getCredentials.mockResolvedValue({ baseUrl: 'https://api.example.com', seed: 'sTestSeed' });
+      const sign = jest.fn().mockReturnValue({ tx_blob: 'DEADBEEF', hash: HASH });
+      (Wallet.fromSeed as jest.Mock).mockReturnValue({ classicAddress: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh', sign });
+      params = {
+        operation: 'submit',
+        submitMode: 'txJson',
+        txJson: '{"TransactionType":"Payment","Destination":"rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe","Amount":"1.5"}',
+        autofill: true,
+        convertXrpToDrops: true,
+        lastLedgerOffset: 20,
+        maxFeeDrops: 2000000,
+        waitForValidation: false,
+      };
+      mockRpc({
+        account_info: { result: { status: 'success', account_data: { Sequence: 5 } } },
+        fee: { result: { status: 'success', drops: { base_fee: '10', open_ledger_fee: '12' } } },
+        ledger_current: { result: { status: 'success', ledger_current_index: 100 } },
+        submit: { result: { status: 'success', engine_result: 'tesSUCCESS', tx_json: { hash: HASH } } },
+      });
+      const result = await run();
+      expect(sign).toHaveBeenCalledWith(
+        expect.objectContaining({
+          Account: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh',
+          Amount: '1500000',
+          Sequence: 5,
+          Fee: '12',
+          LastLedgerSequence: 120,
+        }),
+      );
+      expect(result[0].json.engine_result).toBe('tesSUCCESS');
+      expect(result[0].json.validation).toBeUndefined();
+    });
+
+    it('throws on an XRPL error response', async () => {
+      params = { operation: 'submit', submitMode: 'txBlob', tx_blob: 'ABCDEF', waitForValidation: false };
+      mockRpc({ submit: { result: { status: 'error', error: 'invalidTransaction', error_message: 'Invalid signature.' } } });
+      await expect(run()).rejects.toThrow('invalidTransaction');
+    });
+
+    it('returns error json when continueOnFail is enabled', async () => {
+      mockExecuteFunctions.continueOnFail.mockReturnValue(true);
+      params = { operation: 'submit', submitMode: 'txBlob', tx_blob: 'not-hex', waitForValidation: false };
+      const result = await run();
+      expect(result[0].json.error).toContain('tx_blob');
+    });
+  });
+
+  describe('submitMultisigned', () => {
+    it('submits a multisigned transaction', async () => {
+      params = {
+        operation: 'submitMultisigned',
+        tx_json: { TransactionType: 'Payment', Account: 'rA', SigningPubKey: '', Signers: [{ Signer: { Account: 'rB', SigningPubKey: '02AB', TxnSignature: '3045' } }] },
+        fail_hard: false,
+      };
+      mockRpc({ submit_multisigned: { result: { status: 'success', engine_result: 'tesSUCCESS', tx_json: { hash: HASH } } } });
+      const result = await run();
+      expect(result[0].json.hash).toBe(HASH);
+      expect(result[0].json.preliminary.resultCategory).toBe('success');
+      const body = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body;
+      expect(body.method).toBe('submit_multisigned');
+    });
+
+    it('rejects a transaction without Signers', async () => {
+      params = { operation: 'submitMultisigned', tx_json: '{"TransactionType":"Payment","Account":"rA"}' };
+      await expect(run()).rejects.toThrow('Signers');
+      expect(mockExecuteFunctions.helpers.httpRequest).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('get', () => {
+    it('gets a transaction by hash', async () => {
+      params = { operation: 'get', lookupBy: 'hash', transaction: HASH, getOptions: {} };
+      mockRpc({ tx: { result: { status: 'success', validated: true, hash: HASH, ledger_index: 50, meta: { TransactionResult: 'tecPATH_DRY' }, tx_json: {} } } });
+      const result = await run();
+      expect(result[0].json.TransactionResult).toBe('tecPATH_DRY');
+      expect(result[0].json.resultClassification.feeClaimed).toBe(true);
+      const sent = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.params[0];
+      expect(sent).toEqual({ api_version: 2, binary: false, transaction: HASH });
+    });
+
+    it('throws when the transaction is not found', async () => {
+      params = { operation: 'get', lookupBy: 'hash', transaction: HASH, getOptions: {} };
+      mockRpc({ tx: { result: { status: 'error', error: 'txnNotFound', error_message: 'Transaction not found.' } } });
+      await expect(run()).rejects.toThrow('txnNotFound');
+    });
+  });
+
+  describe('getAll', () => {
+    it('lists transactions and filters by TransactionType', async () => {
+      params = {
+        operation: 'getAll',
+        account: 'rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn',
+        returnAll: false,
+        limit: 10,
+        transactionTypes: ['Payment'],
+        splitIntoItems: true,
+        getAllOptions: {},
+      };
+      mockRpc({
+        account_tx: {
+          result: {
+            status: 'success',
+            transactions: [
+              { hash: 'A', validated: true, tx_json: { TransactionType: 'Payment' } },
+              { hash: 'B', validated: true, tx_json: { TransactionType: 'OfferCreate' } },
+            ],
+            marker: { ledger: 1, seq: 2 },
+          },
+        },
+      });
+      const result = await run();
+      expect(result).toHaveLength(1);
+      expect(result[0].json.hash).toBe('A');
+      const sent = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.params[0];
+      expect(sent.limit).toBe(10);
+      expect(sent.ledger_index_min).toBe(-1);
+    });
+
+    it('throws on account not found', async () => {
+      params = { operation: 'getAll', account: 'rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn', returnAll: false, limit: 10, getAllOptions: {} };
+      mockRpc({ account_tx: { result: { status: 'error', error: 'actNotFound', error_message: 'Account not found.' } } });
+      await expect(run()).rejects.toThrow('actNotFound');
+    });
+  });
+
+  describe('getFromLedger', () => {
+    it('gets a transaction from a validated ledger', async () => {
+      params = { operation: 'getFromLedger', tx_hash: HASH, ledger_index: '348734', ledger_hash: '' };
+      mockRpc({ transaction_entry: { result: { status: 'success', ledger_index: 348734, metadata: { TransactionResult: 'tesSUCCESS' }, tx_json: {} } } });
+      const result = await run();
+      expect(result[0].json.TransactionResult).toBe('tesSUCCESS');
+      const sent = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.params[0];
+      expect(sent.ledger_index).toBe(348734);
+    });
+
+    it('throws on an XRPL error', async () => {
+      params = { operation: 'getFromLedger', tx_hash: HASH, ledger_index: 'validated', ledger_hash: '' };
+      mockRpc({ transaction_entry: { result: { status: 'error', error: 'transactionNotFound', error_message: 'Transaction not found.' } } });
+      await expect(run()).rejects.toThrow('transactionNotFound');
+    });
+  });
+
+  describe('getFee', () => {
+    it('returns fee data with XRP values', async () => {
+      params = { operation: 'getFee', addXrpValues: true };
+      mockRpc({ fee: { result: { status: 'success', drops: { base_fee: '10', median_fee: '5000', open_ledger_fee: '1500000' }, current_queue_size: '0' } } });
+      const result = await run();
+      expect(result[0].json.drops.base_fee).toBe('10');
+      expect(result[0].json.xrp.base_fee).toBe('0.00001');
+      expect(result[0].json.xrp.open_ledger_fee).toBe('1.5');
+    });
+
+    it('throws when the HTTP request fails', async () => {
+      params = { operation: 'getFee' };
+      mockExecuteFunctions.helpers.httpRequest.mockRejectedValue(new Error('ECONNREFUSED'));
+      await expect(run()).rejects.toThrow('ECONNREFUSED');
+    });
+  });
+
+  describe('waitForValidation', () => {
+    it('polls until the transaction is validated', async () => {
+      params = { operation: 'waitForValidation', hash: HASH, timeoutSeconds: 10, pollIntervalMs: 100 };
+      let calls = 0;
+      mockRpc({
+        tx: () => {
+          calls++;
+          if (calls === 1) {
+            return { result: { status: 'error', error: 'txnNotFound', error_message: 'Transaction not found.' } };
+          }
+          return { result: { status: 'success', validated: true, ledger_index: 77, meta: { TransactionResult: 'tesSUCCESS' }, tx_json: { LastLedgerSequence: 100 } } };
+        },
+      });
+      const result = await run();
+      expect(result[0].json.status).toBe('validated');
+      expect(result[0].json.TransactionResult).toBe('tesSUCCESS');
+      expect(result[0].json.attempts).toBe(2);
+    });
+
+    it('returns a timeout status when not validated in time', async () => {
+      params = { operation: 'waitForValidation', hash: HASH, timeoutSeconds: 0, pollIntervalMs: 100 };
+      mockRpc({ tx: { result: { status: 'error', error: 'txnNotFound', error_message: 'Transaction not found.' } } });
+      const result = await run();
+      expect(result[0].json.status).toBe('timeout');
+      expect(result[0].json.validated).toBe(false);
+    });
+
+    it('throws on an invalid hash', async () => {
+      params = { operation: 'waitForValidation', hash: 'xyz', timeoutSeconds: 1, pollIntervalMs: 100 };
+      await expect(run()).rejects.toThrow('Invalid transaction hash');
+    });
+  });
 });
 
 describe('Ledger Resource', () => {
   let mockExecuteFunctions: any;
 
   const setParams = (params: Record<string, any>) => {
-    mockExecuteFunctions.getNodeParameter.mockImplementation(
-      (name: string, _i: number, fallback?: any) => (name in params ? params[name] : fallback),
+    mockExecuteFunctions.getNodeParameter.mockImplementation((name: string, _i: number, fallback?: any) =>
+      Object.prototype.hasOwnProperty.call(params, name) ? params[name] : fallback,
     );
   };
 
-  const ok = (result: Record<string, any>) => ({ result: { status: 'success', ...result } });
-  const rpcError = (code: string, message: string) => ({
-    result: { status: 'error', error: code, error_message: message, request: {} },
-  });
+  const run = async () => executeLedgerOperations.call(mockExecuteFunctions, [{ json: {} }]);
+
+  const lastBody = () => {
+    const calls = mockExecuteFunctions.helpers.httpRequest.mock.calls;
+    return calls[calls.length - 1][0].body;
+  };
 
   beforeEach(() => {
     mockExecuteFunctions = {
@@ -2145,304 +2353,295 @@ describe('Ledger Resource', () => {
     };
   });
 
-  const run = () => executeLedgerOperations.call(mockExecuteFunctions, [{ json: {} }]);
-
   describe('get', () => {
-    it('should get the validated ledger with options', async () => {
-      setParams({ operation: 'get', getOptions: { transactions: true, expand: true } });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(
-        ok({ ledger_index: 100, ledger: { ledger_hash: 'ABC' }, validated: true }),
-      );
+    it('requests the validated ledger with options and api_version 2', async () => {
+      setParams({ operation: 'get', ledgerSelector: 'validated', ledgerGetOptions: { transactions: true, expand: true } });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({
+        result: { status: 'success', ledger_index: 100, ledger: { ledger_hash: 'ABC' }, validated: true },
+      });
       const result = await run();
-      const call = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0];
-      expect(call.method).toBe('POST');
-      expect(call.url).toBe('https://api.example.com');
-      expect(call.body.method).toBe('ledger');
-      expect(call.body.params[0]).toEqual({ ledger_index: 'validated', transactions: true, expand: true });
-      expect(result).toHaveLength(1);
+      const opts = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0];
+      expect(opts.method).toBe('POST');
+      expect(opts.url).toBe('https://api.example.com/');
+      expect(opts.body.method).toBe('ledger');
+      expect(opts.body.params[0]).toMatchObject({ ledger_index: 'validated', transactions: true, expand: true, api_version: 2 });
       expect(result[0].json.ledger_index).toBe(100);
     });
 
-    it('should use a specific ledger index', async () => {
-      setParams({ operation: 'get', ledgerSelector: 'index', ledgerIndexNumber: 12345 });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(ok({ ledger_index: 12345 }));
+    it('uses a specific ledger hash', async () => {
+      const hash = 'A'.repeat(64);
+      setParams({ operation: 'get', ledgerSelector: 'hash', ledgerSpecificHash: hash.toLowerCase(), ledgerGetOptions: {} });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({ result: { status: 'success' } });
       await run();
-      expect(mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.params[0].ledger_index).toBe(12345);
+      expect(lastBody().params[0].ledger_hash).toBe(hash);
+      expect(lastBody().params[0].ledger_index).toBeUndefined();
     });
 
-    it('should reject queue option for non-current ledger', async () => {
-      setParams({ operation: 'get', getOptions: { queue: true } });
-      await expect(run()).rejects.toThrow(/Queue/);
+    it('throws on an error body returned with HTTP 200', async () => {
+      setParams({ operation: 'get', ledgerSelector: 'index', ledgerSpecificIndex: 5, ledgerGetOptions: {} });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({
+        result: { status: 'error', error: 'lgrNotFound', error_message: 'ledgerNotFound' },
+      });
+      await expect(run()).rejects.toThrow(/lgrNotFound/);
+    });
+
+    it('rejects queue when the ledger is not current', async () => {
+      setParams({ operation: 'get', ledgerSelector: 'validated', ledgerGetOptions: { queue: true } });
+      await expect(run()).rejects.toThrow(/Include Queue/);
       expect(mockExecuteFunctions.helpers.httpRequest).not.toHaveBeenCalled();
     });
 
-    it('should throw on RPC error returned with HTTP 200', async () => {
-      setParams({ operation: 'get' });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(rpcError('lgrNotFound', 'ledgerNotFound'));
-      await expect(run()).rejects.toThrow(/lgrNotFound/);
+    it('returns an error item when continueOnFail is enabled', async () => {
+      mockExecuteFunctions.continueOnFail.mockReturnValue(true);
+      setParams({ operation: 'get', ledgerSelector: 'validated', ledgerGetOptions: {} });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({ result: { status: 'error', error: 'noNetwork' } });
+      const result = await run();
+      expect(result[0].json.error).toMatch(/noNetwork/);
     });
   });
 
-  describe('getClosed', () => {
-    it('should get the closed ledger', async () => {
-      setParams({ operation: 'getClosed' });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(ok({ ledger_hash: 'HASH', ledger_index: 50 }));
-      const result = await run();
-      expect(mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body).toEqual({
-        method: 'ledger_closed',
-        params: [{}],
+  describe('getLatestClosed', () => {
+    it('calls ledger_closed', async () => {
+      setParams({ operation: 'getLatestClosed' });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({
+        result: { status: 'success', ledger_hash: 'ABC', ledger_index: 200 },
       });
-      expect(result[0].json.ledger_index).toBe(50);
+      const result = await run();
+      expect(lastBody().method).toBe('ledger_closed');
+      expect(result[0].json.ledger_index).toBe(200);
     });
 
-    it('should throw on error', async () => {
-      setParams({ operation: 'getClosed' });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(rpcError('noClosed', 'Closed ledger is unavailable.'));
-      await expect(run()).rejects.toThrow(/noClosed/);
+    it('wraps HTTP failures', async () => {
+      setParams({ operation: 'getLatestClosed' });
+      mockExecuteFunctions.helpers.httpRequest.mockRejectedValue(new Error('connect ECONNREFUSED'));
+      await expect(run()).rejects.toThrow(/ECONNREFUSED/);
     });
   });
 
-  describe('getCurrent', () => {
-    it('should get the current ledger index', async () => {
-      setParams({ operation: 'getCurrent' });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(ok({ ledger_current_index: 51 }));
+  describe('getCurrentIndex', () => {
+    it('calls ledger_current', async () => {
+      setParams({ operation: 'getCurrentIndex' });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({ result: { status: 'success', ledger_current_index: 201 } });
       const result = await run();
-      expect(mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.method).toBe('ledger_current');
-      expect(result[0].json.ledger_current_index).toBe(51);
+      expect(lastBody().method).toBe('ledger_current');
+      expect(result[0].json.ledger_current_index).toBe(201);
     });
 
-    it('should throw on error', async () => {
-      setParams({ operation: 'getCurrent' });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(rpcError('noCurrent', 'Current ledger is unavailable.'));
+    it('throws on a server error', async () => {
+      setParams({ operation: 'getCurrentIndex' });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({ result: { status: 'error', error: 'noCurrent' } });
       await expect(run()).rejects.toThrow(/noCurrent/);
     });
   });
 
-  describe('getEntry', () => {
-    const objectId = '13F1A95D7AAB7108D5CE7EEAF504B2894B8C674E6D68499076441C4837282BF8';
-
-    it('should get an entry by index', async () => {
-      setParams({ operation: 'getEntry', lookupBy: 'index', objectIndex: objectId });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(ok({ index: objectId, node: { LedgerEntryType: 'AccountRoot' } }));
+  describe('getAll', () => {
+    it('returns a single page with marker and type filter', async () => {
+      setParams({
+        operation: 'getAll',
+        ledgerSelector: 'validated',
+        ledgerDataReturnAll: false,
+        ledgerDataLimit: 10,
+        ledgerDataMarker: 'abc',
+        ledgerDataType: 'offer',
+        ledgerDataBinary: false,
+      });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({
+        result: { status: 'success', ledger_index: 50, state: [{ LedgerEntryType: 'Offer' }], marker: 'next' },
+      });
       const result = await run();
-      const params = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.params[0];
-      expect(mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.method).toBe('ledger_entry');
-      expect(params).toEqual({ ledger_index: 'validated', index: objectId });
+      expect(lastBody().method).toBe('ledger_data');
+      expect(lastBody().params[0]).toMatchObject({ limit: 10, marker: 'abc', type: 'offer', ledger_index: 'validated' });
+      expect(result[0].json.marker).toBe('next');
+    });
+
+    it('pages automatically and pins the ledger hash', async () => {
+      setParams({
+        operation: 'getAll',
+        ledgerSelector: 'validated',
+        ledgerDataReturnAll: true,
+        ledgerDataPageSize: 2,
+        ledgerDataMaxObjects: 0,
+        ledgerDataType: '',
+        ledgerDataBinary: false,
+      });
+      mockExecuteFunctions.helpers.httpRequest
+        .mockResolvedValueOnce({
+          result: { status: 'success', ledger_hash: 'HASH1', ledger_index: 100, state: [{ a: 1 }, { a: 2 }], marker: 'm1' },
+        })
+        .mockResolvedValueOnce({ result: { status: 'success', ledger_hash: 'HASH1', ledger_index: 100, state: [{ a: 3 }] } });
+      const result = await run();
+      expect(result).toHaveLength(3);
+      const second = mockExecuteFunctions.helpers.httpRequest.mock.calls[1][0].body.params[0];
+      expect(second.ledger_hash).toBe('HASH1');
+      expect(second.ledger_index).toBeUndefined();
+      expect(second.marker).toBe('m1');
+    });
+
+    it('stops at Max Objects', async () => {
+      setParams({
+        operation: 'getAll',
+        ledgerSelector: 'validated',
+        ledgerDataReturnAll: true,
+        ledgerDataPageSize: 2,
+        ledgerDataMaxObjects: 1,
+      });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({
+        result: { status: 'success', ledger_index: 100, state: [{ a: 1 }, { a: 2 }], marker: 'm1' },
+      });
+      const result = await run();
+      expect(result).toHaveLength(1);
+      expect(mockExecuteFunctions.helpers.httpRequest).toHaveBeenCalledTimes(1);
+    });
+
+    it('throws on an error body', async () => {
+      setParams({ operation: 'getAll', ledgerSelector: 'validated', ledgerDataReturnAll: false, ledgerDataLimit: 5 });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({ result: { status: 'error', error: 'tooBusy' } });
+      await expect(run()).rejects.toThrow(/tooBusy/);
+    });
+  });
+
+  describe('getEntry', () => {
+    it('gets an account_root entry', async () => {
+      setParams({
+        operation: 'getEntry',
+        entryType: 'account_root',
+        entryAccount: 'rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH',
+        ledgerSelector: 'validated',
+        entryBinary: false,
+      });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({
+        result: { status: 'success', node: { LedgerEntryType: 'AccountRoot' }, index: 'X' },
+      });
+      const result = await run();
+      expect(lastBody().method).toBe('ledger_entry');
+      expect(lastBody().params[0]).toMatchObject({
+        account_root: 'rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH',
+        ledger_index: 'validated',
+        api_version: 2,
+      });
       expect(result[0].json.node.LedgerEntryType).toBe('AccountRoot');
     });
 
-    it('should get an account_root by selector', async () => {
+    it('hex-encodes long currency codes for ripple_state', async () => {
       setParams({
         operation: 'getEntry',
-        lookupBy: 'selector',
-        entryType: 'account_root',
-        entryAccount: 'rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn',
-      });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(ok({ node: {} }));
-      await run();
-      expect(mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.params[0].account_root).toBe(
-        'rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn',
-      );
-    });
-
-    it('should convert long currency names to hex for ripple_state', async () => {
-      setParams({
-        operation: 'getEntry',
-        lookupBy: 'selector',
         entryType: 'ripple_state',
-        entryAccount: 'rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn',
-        entryCounterparty: 'rsA2LpzuawewSBQXkiju3YQTMzW13pAAdW',
+        entryAccountA: 'rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH',
+        entryAccountB: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh',
         entryCurrency: 'SOLO',
+        ledgerSelector: 'validated',
       });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(ok({ node: {} }));
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({ result: { status: 'success', node: {} } });
       await run();
-      const rs = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.params[0].ripple_state;
-      expect(rs.accounts).toEqual(['rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn', 'rsA2LpzuawewSBQXkiju3YQTMzW13pAAdW']);
-      expect(rs.currency).toBe('534F4C4F00000000000000000000000000000000');
+      expect(lastBody().params[0].ripple_state.currency).toBe('534F4C4F' + '0'.repeat(32));
     });
 
-    it('should build an AMM selector with XRP asset', async () => {
+    it('builds an amm selector with an XRP asset', async () => {
       setParams({
         operation: 'getEntry',
-        lookupBy: 'selector',
         entryType: 'amm',
         entryAsset1Currency: 'XRP',
+        entryAsset1Issuer: '',
         entryAsset2Currency: 'USD',
-        entryAsset2Issuer: 'rhub8VRN55s94qWKDv6jmDy1pUykJzF3wq',
+        entryAsset2Issuer: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh',
+        ledgerSelector: 'validated',
       });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(ok({ node: {} }));
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({ result: { status: 'success', node: {} } });
       await run();
-      expect(mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.params[0].amm).toEqual({
+      expect(lastBody().params[0].amm).toEqual({
         asset: { currency: 'XRP' },
-        asset2: { currency: 'USD', issuer: 'rhub8VRN55s94qWKDv6jmDy1pUykJzF3wq' },
+        asset2: { currency: 'USD', issuer: 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh' },
       });
     });
 
-    it('should reject an invalid address', async () => {
-      setParams({ operation: 'getEntry', lookupBy: 'selector', entryType: 'account_root', entryAccount: 'not-an-address' });
-      await expect(run()).rejects.toThrow(/valid classic XRPL address/);
+    it('rejects an invalid address', async () => {
+      setParams({ operation: 'getEntry', entryType: 'account_root', entryAccount: 'notAnAddress', ledgerSelector: 'validated' });
+      await expect(run()).rejects.toThrow(/classic XRPL address/);
     });
 
-    it('should throw on entryNotFound', async () => {
-      setParams({ operation: 'getEntry', lookupBy: 'index', objectIndex: objectId });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(rpcError('entryNotFound', 'Entry not found.'));
+    it('throws entryNotFound from the server', async () => {
+      setParams({ operation: 'getEntry', entryType: 'index', entryIndex: 'B'.repeat(64), ledgerSelector: 'validated' });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({
+        result: { status: 'error', error: 'entryNotFound', error_message: 'Entry not found.' },
+      });
       await expect(run()).rejects.toThrow(/entryNotFound/);
     });
   });
 
-  describe('getAll', () => {
-    it('should return a single page split into items', async () => {
-      setParams({ operation: 'getAll', returnAll: false, limit: 2, dataType: 'offer' });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(
-        ok({ ledger_index: 100, state: [{ index: 'A' }, { index: 'B' }], marker: 'M1' }),
-      );
-      const result = await run();
-      const params = mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.params[0];
-      expect(params).toEqual({ ledger_index: 'validated', type: 'offer', limit: 2 });
-      expect(result).toHaveLength(2);
-      expect(result[0].json.index).toBe('A');
-    });
-
-    it('should return raw page with marker when split disabled', async () => {
-      setParams({ operation: 'getAll', returnAll: false, limit: 2, dataOptions: { splitIntoItems: false } });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(ok({ ledger_index: 100, state: [{ index: 'A' }], marker: 'M1' }));
-      const result = await run();
-      expect(result).toHaveLength(1);
-      expect(result[0].json.marker).toBe('M1');
-    });
-
-    it('should paginate with marker and pin ledger index when returnAll', async () => {
-      setParams({ operation: 'getAll', returnAll: true });
-      mockExecuteFunctions.helpers.httpRequest
-        .mockResolvedValueOnce(ok({ ledger_index: 100, ledger_hash: 'H', state: [{ index: '1' }], marker: 'M1' }))
-        .mockResolvedValueOnce(ok({ ledger_index: 100, ledger_hash: 'H', state: [{ index: '2' }] }));
-      const result = await run();
-      expect(mockExecuteFunctions.helpers.httpRequest).toHaveBeenCalledTimes(2);
-      const second = mockExecuteFunctions.helpers.httpRequest.mock.calls[1][0].body.params[0];
-      expect(second.marker).toBe('M1');
-      expect(second.ledger_index).toBe(100);
-      expect(result.map((r: any) => r.json.index)).toEqual(['1', '2']);
-    });
-
-    it('should respect maxPages', async () => {
-      setParams({ operation: 'getAll', returnAll: true, dataOptions: { maxPages: 1 } });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(ok({ ledger_index: 100, state: [{ index: '1' }], marker: 'M1' }));
-      const result = await run();
-      expect(mockExecuteFunctions.helpers.httpRequest).toHaveBeenCalledTimes(1);
-      expect(result).toHaveLength(1);
-    });
-
-    it('should throw on invalid marker', async () => {
-      setParams({ operation: 'getAll', returnAll: false, limit: 5, marker: 'bad' });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(rpcError('invalidParams', 'Invalid field \'marker\'.'));
-      await expect(run()).rejects.toThrow(/invalidParams/);
-    });
-  });
-
   describe('getServerInfo', () => {
-    it('should return simplified server info with drops conversion', async () => {
-      setParams({ operation: 'getServerInfo', simplify: true });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(
-        ok({
-          info: {
-            build_version: '2.4.0',
-            server_state: 'full',
-            network_id: 0,
-            load_factor: 1,
-            validated_ledger: { seq: 900, hash: 'H', age: 2, reserve_base_xrp: 1, reserve_inc_xrp: 0.2, base_fee_xrp: 0.00001 },
-          },
-        }),
-      );
-      const result = await run();
-      expect(result[0].json.reserve_base_drops).toBe('1000000');
-      expect(result[0].json.reserve_inc_drops).toBe('200000');
-      expect(result[0].json.base_fee_drops).toBe('10');
-      expect(result[0].json.validated_ledger_index).toBe(900);
-    });
-
-    it('should pass counters param', async () => {
-      setParams({ operation: 'getServerInfo', counters: true });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(ok({ info: {} }));
-      await run();
-      expect(mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body).toEqual({
-        method: 'server_info',
-        params: [{ counters: true }],
+    it('calls server_info with counters', async () => {
+      setParams({ operation: 'getServerInfo', serverInfoCounters: true });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({
+        result: { status: 'success', info: { validated_ledger: { reserve_base_xrp: 1, reserve_inc_xrp: 0.2 } } },
       });
+      const result = await run();
+      expect(lastBody().method).toBe('server_info');
+      expect(lastBody().params[0].counters).toBe(true);
+      expect(result[0].json.info.validated_ledger.reserve_base_xrp).toBe(1);
     });
 
-    it('should throw on HTTP failure', async () => {
+    it('resolves the network URL from credentials', async () => {
+      mockExecuteFunctions.getCredentials.mockResolvedValue({ network: 'testnet' });
+      setParams({ operation: 'getServerInfo', serverInfoCounters: false });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({ result: { status: 'success', info: {} } });
+      await run();
+      expect(mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].url).toBe('https://s.altnet.rippletest.net:51234/');
+    });
+
+    it('throws on a server error', async () => {
       setParams({ operation: 'getServerInfo' });
-      const err: any = new Error('Service Unavailable');
-      err.response = { status: 503, data: { result: { error: 'slowDown', status: 'error' } } };
-      mockExecuteFunctions.helpers.httpRequest.mockRejectedValue(err);
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({ result: { status: 'error', error: 'slowDown' } });
       await expect(run()).rejects.toThrow(/slowDown/);
     });
   });
 
   describe('getServerState', () => {
-    it('should get server state', async () => {
+    it('calls server_state', async () => {
       setParams({ operation: 'getServerState' });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(
-        ok({ state: { validated_ledger: { reserve_base: 1000000, reserve_inc: 200000 } } }),
-      );
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({
+        result: { status: 'success', state: { validated_ledger: { reserve_base: 1000000 } } },
+      });
       const result = await run();
-      expect(mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.method).toBe('server_state');
+      expect(lastBody().method).toBe('server_state');
       expect(result[0].json.state.validated_ledger.reserve_base).toBe(1000000);
     });
 
-    it('should throw on error', async () => {
+    it('throws on HTTP failure', async () => {
       setParams({ operation: 'getServerState' });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(rpcError('tooBusy', 'The server is too busy'));
-      await expect(run()).rejects.toThrow(/tooBusy/);
+      mockExecuteFunctions.helpers.httpRequest.mockRejectedValue(Object.assign(new Error('Service Unavailable'), { httpCode: '503' }));
+      await expect(run()).rejects.toThrow(/HTTP 503/);
     });
   });
 
   describe('getAmendments', () => {
-    it('should list amendments split into items', async () => {
-      setParams({ operation: 'getAmendments', splitIntoItems: true });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(
-        ok({
-          features: {
-            AAA: { name: 'AMM', enabled: true, supported: true },
-            BBB: { name: 'DID', enabled: false, supported: true },
-          },
-        }),
-      );
+    it('calls feature with a name', async () => {
+      setParams({ operation: 'getAmendments', amendmentFeature: 'AMM' });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({
+        result: { status: 'success', ABC: { name: 'AMM', enabled: true } },
+      });
       const result = await run();
-      expect(result).toHaveLength(2);
-      expect(result[0].json).toEqual({ id: 'AAA', name: 'AMM', enabled: true, supported: true });
+      expect(lastBody().method).toBe('feature');
+      expect(lastBody().params[0].feature).toBe('AMM');
+      expect(result[0].json.ABC.enabled).toBe(true);
     });
 
-    it('should query a single amendment', async () => {
-      setParams({ operation: 'getAmendments', feature: 'AMM' });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(ok({ AAA: { name: 'AMM', enabled: true } }));
-      const result = await run();
-      expect(mockExecuteFunctions.helpers.httpRequest.mock.calls[0][0].body.params[0]).toEqual({ feature: 'AMM' });
-      expect(result[0].json.AAA.enabled).toBe(true);
+    it('lists all amendments when no feature is given', async () => {
+      setParams({ operation: 'getAmendments', amendmentFeature: '' });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({ result: { status: 'success', features: {} } });
+      await run();
+      expect(lastBody().params[0].feature).toBeUndefined();
     });
 
-    it('should throw on error', async () => {
-      setParams({ operation: 'getAmendments', feature: 'Nope' });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(rpcError('badFeature', 'Feature unknown or invalid.'));
+    it('throws on a server error', async () => {
+      setParams({ operation: 'getAmendments', amendmentFeature: 'Unknown' });
+      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue({ result: { status: 'error', error: 'badFeature' } });
       await expect(run()).rejects.toThrow(/badFeature/);
     });
   });
 
-  describe('error handling', () => {
-    it('should return error item when continueOnFail is enabled', async () => {
-      mockExecuteFunctions.continueOnFail.mockReturnValue(true);
-      setParams({ operation: 'getClosed' });
-      mockExecuteFunctions.helpers.httpRequest.mockResolvedValue(rpcError('noNetwork', 'Not synced to the network.'));
-      const result = await run();
-      expect(result).toHaveLength(1);
-      expect(result[0].json.error).toMatch(/noNetwork/);
-      expect(result[0].pairedItem).toEqual({ item: 0 });
-    });
-
-    it('should throw on unknown operation', async () => {
-      setParams({ operation: 'doesNotExist' });
-      await expect(run()).rejects.toThrow(/Unknown operation/);
-    });
+  it('throws on an unknown operation', async () => {
+    setParams({ operation: 'nope' });
+    await expect(run()).rejects.toThrow(/Unknown operation/);
   });
 });
 });
