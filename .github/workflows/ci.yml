@@ -12,6 +12,8 @@ concurrency:
 jobs:
   build-test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,3 +25,20 @@ jobs:
         run: npm run build
       - name: Test
         run: npm test
+      - name: Test workflow
+        # A ready-made n8n workflow for trying the node, written from the built node itself.
+        continue-on-error: true
+        run: node .github/scripts/test-workflow.js
+      - name: Package
+        # Keeps an installable copy of every green build as a draft release (not public, not published to npm).
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          npm pack
+          FILES="$(ls ./*.tgz)"
+          if [ -f test-workflow.json ]; then FILES="$FILES test-workflow.json"; fi
+          TAG="build-$(node -p "require('./package.json').version")"
+          gh release delete "$TAG" --yes 2>/dev/null || true
+          gh release create "$TAG" --draft --title "Build $TAG" --notes "Packaged by CI from ${GITHUB_SHA}." $FILES
