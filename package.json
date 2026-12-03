@@ -1,31 +1,29 @@
 {
   "name": "@velocity-bpa/n8n-nodes-xrpl",
   "version": "2.0.0",
-  "description": "n8n community node for the XRP Ledger (XRPL). Read accounts, ledgers, payments, trust lines, DEX offers, NFTs and escrows over public JSON-RPC, and sign transactions locally with xrpl.js. Your seed never leaves n8n.",
-  "license": "SEE LICENSE IN LICENSE.md",
-  "author": {
-    "name": "Velocity BPA",
-    "url": "https://velobpa.com"
-  },
-  "homepage": "https://github.com/Velocity-BPA/n8n-nodes-xrpl",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/Velocity-BPA/n8n-nodes-xrpl.git"
-  },
+  "description": "n8n community node for the XRP Ledger (XRPL) covering the Account, Payment, Trust Line, Offer, NFToken, Escrow, Transaction and Ledger resources.",
   "keywords": [
     "n8n-community-node-package",
     "n8n",
     "xrpl",
     "xrp",
     "xrp-ledger",
-    "ripple",
-    "blockchain",
-    "dex",
-    "nft",
-    "escrow",
     "velocity-bpa"
   ],
+  "license": "SEE LICENSE IN LICENSE.md",
+  "homepage": "https://github.com/Velocity-BPA/n8n-nodes-xrpl",
+  "author": {
+    "name": "Velocity BPA",
+    "email": "licensing@velobpa.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Velocity-BPA/n8n-nodes-xrpl.git"
+  },
   "main": "index.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "scripts": {
     "build": "tsc && gulp build:icons",
     "dev": "tsc --watch",
@@ -33,7 +31,6 @@
     "lint": "eslint nodes credentials package.json",
     "lintfix": "eslint nodes credentials package.json --fix",
     "test": "jest",
-    "test:coverage": "jest --coverage",
     "prepublishOnly": "npm run build"
   },
   "files": [
@@ -67,8 +64,5 @@
   },
   "peerDependencies": {
     "n8n-workflow": "*"
-  },
-  "engines": {
-    "node": ">=18.0.0"
   }
 }
