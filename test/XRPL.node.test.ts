@@ -12,7 +12,12 @@
  */
 
 import { IExecuteFunctions, INodeExecutionData } from 'n8n-workflow';
+import { Wallet } from 'xrpl';
 import { XRPL, executeAccountOperations, executeEscrowOperations, executeLedgerOperations, executeNFTokenOperations, executeOfferOperations, executePaymentOperations, executeTransactionOperations, executeTrustLineOperations } from '../nodes/XRPL/XRPL.node';
+
+jest.mock('xrpl', () => ({
+  Wallet: { fromSeed: jest.fn() },
+}));
 
 // Mock n8n-workflow
 jest.mock('n8n-workflow', () => ({
@@ -821,6 +826,12 @@ describe('TrustLine Resource', () => {
   beforeEach(() => {
     mockSign.mockReset();
     mockSign.mockReturnValue({ tx_blob: 'DEADBEEF', hash: 'HASH123' });
+    (Wallet.fromSeed as unknown as jest.Mock).mockReset();
+    (Wallet.fromSeed as unknown as jest.Mock).mockImplementation(() => ({
+      classicAddress: 'rHolderAccount111111111111111111',
+      address: 'rHolderAccount111111111111111111',
+      sign: (...args: any[]) => mockSign(...args),
+    }));
     mockExecuteFunctions = {
       getNodeParameter: jest.fn(),
       getCredentials: jest.fn().mockResolvedValue({ apiKey: 'test-key', baseUrl: 'https://api.example.com', seed: 'sEdTestSeed' }),
@@ -1166,7 +1177,12 @@ describe('Offer Resource', () => {
 			continueOnFail: jest.fn().mockReturnValue(false),
 			helpers: { httpRequest: jest.fn(), requestWithAuthentication: jest.fn() },
 		};
-		(Wallet.fromSeed as jest.Mock).mockClear();
+		(Wallet.fromSeed as jest.Mock).mockReset();
+		(Wallet.fromSeed as jest.Mock).mockImplementation(() => ({
+			classicAddress: 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe',
+			address: 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe',
+			sign: jest.fn(() => ({ tx_blob: 'DEADBEEF', hash: 'ABC123HASH' })),
+		}));
 	});
 
 	const withSeed = () =>
