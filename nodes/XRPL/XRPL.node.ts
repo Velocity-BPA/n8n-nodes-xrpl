@@ -23,6 +23,29 @@ import {
 import { Wallet } from 'xrpl';
 import { createHash } from 'crypto';
 
+/**
+ * The resource sections below read the credential under different field names.
+ * The credential itself has: network, customServerUrl, customHeaders, walletSeed, algorithm.
+ * This maps those real fields onto every name the sections use, so the custom server
+ * and the wallet seed work in all of them. See test/CredentialFields.test.ts.
+ */
+export function xrplNormalizeCredentials(raw: any): any {
+	const c: any = { ...(raw || {}) };
+	const seed = typeof c.walletSeed === 'string' ? c.walletSeed.trim() : '';
+	if (seed) {
+		for (const key of ['seed', 'secret', 'familySeed']) {
+			if (!c[key]) c[key] = seed;
+		}
+	}
+	const custom = typeof c.customServerUrl === 'string' ? c.customServerUrl.trim() : '';
+	if (c.network === 'custom' && custom) {
+		for (const key of ['customUrl', 'url', 'serverUrl', 'baseUrl']) {
+			if (!c[key]) c[key] = custom;
+		}
+	}
+	return c;
+}
+
 export class XRPL implements INodeType {
   description: INodeTypeDescription = {
     displayName: 'XRPL',
@@ -4599,7 +4622,7 @@ export async function executeAccountOperations(
 ): Promise<INodeExecutionData[]> {
 	const returnData: INodeExecutionData[] = [];
 	const operation = this.getNodeParameter('operation', 0) as string;
-	const credentials = (await this.getCredentials('xrplApi')) as any;
+	const credentials = xrplNormalizeCredentials(await this.getCredentials('xrplApi'));
 	let wallet: any = null;
 
 	for (let i = 0; i < items.length; i++) {
@@ -5271,7 +5294,7 @@ export async function executePaymentOperations(
 ): Promise<INodeExecutionData[]> {
   const returnData: INodeExecutionData[] = [];
   const operation = this.getNodeParameter('operation', 0) as string;
-  const credentials = await this.getCredentials('xrplApi') as any;
+  const credentials = xrplNormalizeCredentials(await this.getCredentials('xrplApi'));
   const url = paymentResolveUrl(credentials);
 
   for (let i = 0; i < items.length; i++) {
@@ -5968,7 +5991,7 @@ export async function executeTrustLineOperations(
 ): Promise<INodeExecutionData[]> {
   const returnData: INodeExecutionData[] = [];
   const operation = this.getNodeParameter('operation', 0) as string;
-  const credentials = (await this.getCredentials('xrplApi')) as any;
+  const credentials = xrplNormalizeCredentials(await this.getCredentials('xrplApi'));
   const url = trustLineResolveUrl(credentials);
 
   let cachedWallet: any = null;
@@ -6210,7 +6233,7 @@ export async function executeOfferOperations(
 ): Promise<INodeExecutionData[]> {
 	const returnData: INodeExecutionData[] = [];
 	const operation = this.getNodeParameter('operation', 0) as string;
-	const credentials = (await this.getCredentials('xrplApi')) as any;
+	const credentials = xrplNormalizeCredentials(await this.getCredentials('xrplApi'));
 
 	const RIPPLE_EPOCH_OFFSET = 946684800;
 	const OFFER_FLAG_VALUES: Record<string, number> = {
@@ -6318,6 +6341,13 @@ export async function executeOfferOperations(
 	const getDefaultAccount = (): string => {
 		if (credentials.address) return String(credentials.address).trim();
 		if (credentials.account) return String(credentials.account).trim();
+		// A read only needs an account to look up. Say so, instead of the signing error from getWallet().
+		if (!(credentials.seed || credentials.secret || credentials.familySeed)) {
+			throw new NodeOperationError(
+				this.getNode(),
+				'No account given. Enter an account in the node, or set a wallet seed in the XRPL credentials.',
+			);
+		}
 		return getWalletAddress();
 	};
 
@@ -6858,7 +6888,7 @@ export async function executeNFTokenOperations(
 ): Promise<INodeExecutionData[]> {
 	const returnData: INodeExecutionData[] = [];
 	const operation = this.getNodeParameter('operation', 0) as string;
-	const credentials = (await this.getCredentials('xrplApi')) as any;
+	const credentials = xrplNormalizeCredentials(await this.getCredentials('xrplApi'));
 
 	const RIPPLE_EPOCH_OFFSET = 946684800;
 	const CLIO_ONLY_METHODS: string[] = ['nft_info', 'nft_history', 'nfts_by_issuer'];
@@ -7962,7 +7992,7 @@ export async function executeEscrowOperations(
 ): Promise<INodeExecutionData[]> {
   const returnData: INodeExecutionData[] = [];
   const operation = this.getNodeParameter('operation', 0) as string;
-  const credentials = await this.getCredentials('xrplApi') as any;
+  const credentials = xrplNormalizeCredentials(await this.getCredentials('xrplApi'));
   const url = escrowResolveUrl(credentials);
   let wallet: any = null;
 
@@ -8639,7 +8669,7 @@ export async function executeTransactionOperations(
 ): Promise<INodeExecutionData[]> {
   const returnData: INodeExecutionData[] = [];
   const operation = this.getNodeParameter('operation', 0) as string;
-  const credentials = (await this.getCredentials('xrplApi')) as any;
+  const credentials = xrplNormalizeCredentials(await this.getCredentials('xrplApi'));
   const url = transactionResolveXrplUrl(credentials);
 
   for (let i = 0; i < items.length; i++) {
@@ -9365,7 +9395,7 @@ export async function executeLedgerOperations(
 ): Promise<INodeExecutionData[]> {
   const returnData: INodeExecutionData[] = [];
   const operation = this.getNodeParameter('operation', 0) as string;
-  const credentials = (await this.getCredentials('xrplApi')) as any;
+  const credentials = xrplNormalizeCredentials(await this.getCredentials('xrplApi'));
 
   for (let i = 0; i < items.length; i++) {
     try {
